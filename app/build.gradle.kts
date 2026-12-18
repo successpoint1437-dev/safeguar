@@ -142,3 +142,21 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
+
+val updateSafeguardApk by tasks.registering {
+  val sourceApk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+  val targetApk = rootProject.layout.projectDirectory.file("safeguard.apk")
+  inputs.file(sourceApk)
+  outputs.file(targetApk)
+  doLast {
+    val src = sourceApk.get().asFile
+    val dst = targetApk.asFile
+    if (src.exists()) {
+      src.copyTo(dst, overwrite = true)
+    }
+  }
+}
+
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+  finalizedBy(updateSafeguardApk)
+}
