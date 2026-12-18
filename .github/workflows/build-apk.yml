@@ -1,4 +1,4 @@
-name: Build & Publish safeguard.apk
+name: Build & Publish shieldguar1.apk
 
 on:
   push:
@@ -59,31 +59,31 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Copy & verify safeguard.apk
+      - name: Copy & verify shieldguar1.apk
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk safeguard.apk
-          ls -lh safeguard.apk
-          unzip -t safeguard.apk | tail -n 5
+          cp app/build/outputs/apk/debug/app-debug.apk shieldguar1.apk
+          ls -lh shieldguar1.apk
+          unzip -t shieldguar1.apk | tail -n 5
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$BT/apksigner" verify --verbose safeguard.apk
-          sha256sum safeguard.apk
+          "$BT/apksigner" verify --verbose shieldguar1.apk
+          sha256sum shieldguar1.apk
 
-      - name: Upload safeguard.apk artifact
+      - name: Upload shieldguar1.apk artifact
         uses: actions/upload-artifact@v4
         with:
-          name: safeguard-apk
-          path: safeguard.apk
+          name: shieldguar1-apk
+          path: shieldguar1.apk
           retention-days: 30
 
-      - name: Publish latest safeguard.apk GitHub Release
+      - name: Publish latest shieldguar1.apk GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: ShieldGuard Latest APK (safeguard.apk)
+          name: ShieldGuard Latest APK (shieldguar1.apk)
           body: |
-            Automatically built and verified `safeguard.apk` from the latest commit (`${{ github.sha }}`).
-            Download `safeguard.apk` below to install on Android 7.0+ (API 24+).
-          files: safeguard.apk
+            Automatically built and verified `shieldguar1.apk` from the latest commit (`${{ github.sha }}`).
+            Download `shieldguar1.apk` below to install on Android 7.0+ (API 24+).
+          files: shieldguar1.apk
           make_latest: "true"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
