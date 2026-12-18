@@ -1,0 +1,89 @@
+name: Build & Publish safeguard.apk
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses and install required build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "build-tools;37.0.0" "platforms;android-37.0" || true
+
+      - name: Ensure debug.keystore is present
+        run: |
+          if [ -f debug.keystore ]; then
+            echo "debug.keystore already exists."
+          elif [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64."
+          else
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Generated fresh debug.keystore."
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Copy & verify safeguard.apk
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk safeguard.apk
+          ls -lh safeguard.apk
+          unzip -t safeguard.apk | tail -n 5
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BT/apksigner" verify --verbose safeguard.apk
+          sha256sum safeguard.apk
+
+      - name: Upload safeguard.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: safeguard-apk
+          path: safeguard.apk
+          retention-days: 30
+
+      - name: Publish latest safeguard.apk GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: ShieldGuard Latest APK (safeguard.apk)
+          body: |
+            Automatically built and verified `safeguard.apk` from the latest commit (`${{ github.sha }}`).
+            Download `safeguard.apk` below to install on Android 7.0+ (API 24+).
+          files: safeguard.apk
+          make_latest: "true"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
