@@ -1,0 +1,541 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.data.local.UserProtectionSettings
+import com.example.ui.ShieldGuardViewModel
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.signOut
+import com.example.ui.navigation.Routes
+import com.example.ui.screens.AboutScreen
+import com.example.ui.screens.CallProtectionScreen
+import com.example.ui.screens.DetectionResultScreen
+import com.example.ui.screens.EmailProtectionScreen
+import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.ModulesHubScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.PermissionManagementScreen
+import com.example.ui.screens.PrivacyPermissionsScreen
+import com.example.ui.screens.ProtectionSettingsScreen
+import com.example.ui.screens.QuarantineScreen
+import com.example.ui.screens.ScanHistoryScreen
+import com.example.ui.screens.SecurityStatisticsScreen
+import com.example.ui.screens.SmsProtectionScreen
+import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.TranscriptAnalysisScreen
+import com.example.ui.screens.UrlProtectionScreen
+import com.example.ui.theme.ShieldGuardTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+
+internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { auth ->
+        trySend(auth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
+
+class MainActivity : ComponentActivity() {
+
+    private var sharedTextState by mutableStateOf<String?>(null)
+    private var sharedIsUrlState by mutableStateOf(false)
+    private var openScanIdState by mutableStateOf<Long?>(null)
+    private var pendingGmailCodeState by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIncomingIntent(intent)
+
+        setContent {
+            val app = application as ShieldGuardApp
+            val settings by app.preferences.settingsFlow.collectAsStateWithLifecycle(
+                initialValue = UserProtectionSettings()
+            )
+            ShieldGuardTheme(darkTheme = settings.darkThemeEnabled) {
+                ShieldGuardAuthGate(
+                    app = app,
+                    sharedText = sharedTextState,
+                    sharedIsUrl = sharedIsUrlState,
+                    openScanId = openScanIdState,
+                    pendingGmailCode = pendingGmailCodeState,
+                    onConsumeIntentExtras = {
+                        sharedTextState = null
+                        openScanIdState = null
+                    },
+                    onConsumeGmailCode = {
+                        pendingGmailCodeState = null
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val scanId = intent.getLongExtra("open_scan_id", -1L)
+        if (scanId > 0L) {
+            openScanIdState = scanId
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!shared.isNullOrBlank()) {
+                sharedTextState = shared
+                sharedIsUrlState = shared.startsWith("http://", ignoreCase = true) ||
+                    shared.startsWith("https://", ignoreCase = true) ||
+                    Regex("""^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/.*)?$""").matches(shared)
+            }
+        }
+        val data = intent.data
+        if (intent.action == Intent.ACTION_VIEW && data?.scheme == "com.aistudio.shieldguard.scamdp") {
+            val code = data.getQueryParameter("code")
+            if (!code.isNullOrBlank()) {
+                pendingGmailCodeState = code
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShieldGuardAuthGate(
+    app: ShieldGuardApp,
+    sharedText: String?,
+    sharedIsUrl: Boolean,
+    openScanId: Long?,
+    pendingGmailCode: String?,
+    onConsumeIntentExtras: () -> Unit,
+    onConsumeGmailCode: () -> Unit
+) {
+    val auth = remember { Firebase.auth }
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = {
+                currentUser = Firebase.auth.currentUser
+            }
+        )
+    } else {
+        val uid = user.uid
+        key(uid) {
+            val viewModel: ShieldGuardViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val application = checkNotNull(this[APPLICATION_KEY]) as ShieldGuardApp
+                        ShieldGuardViewModel(
+                            repository = application.repository,
+                            cloudSync = application.cloudSyncRepository,
+                            currentUserId = uid
+                        )
+                    }
+                }
+            )
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val credentialManager = remember(context) { CredentialManager.create(context) }
+
+            LaunchedEffect(pendingGmailCode) {
+                val code = pendingGmailCode
+                val clientId = BuildConfig.GMAIL_OAUTH_CLIENT_ID.takeIf { it != "UNCONFIGURED" }.orEmpty()
+                if (!code.isNullOrBlank() && clientId.isNotBlank()) {
+                    viewModel.completeGmailOAuth(
+                        clientId = clientId,
+                        code = code,
+                        redirectUri = "com.aistudio.shieldguard.scamdp:/oauth2redirect"
+                    )
+                    onConsumeGmailCode()
+                }
+            }
+
+            ShieldGuardRoot(
+                viewModel = viewModel,
+                accountLabel = user.email ?: user.displayName ?: uid,
+                onSignOut = {
+                    signOut(
+                        credentialManager = credentialManager,
+                        scope = scope
+                    )
+                },
+                sharedText = sharedText,
+                sharedIsUrl = sharedIsUrl,
+                openScanId = openScanId,
+                onConsumeIntentExtras = onConsumeIntentExtras
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShieldGuardRoot(
+    viewModel: ShieldGuardViewModel,
+    accountLabel: String,
+    onSignOut: () -> Unit,
+    sharedText: String?,
+    sharedIsUrl: Boolean,
+    openScanId: Long?,
+    onConsumeIntentExtras: () -> Unit
+) {
+    val navController = rememberNavController()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeResult by viewModel.activeResult.collectAsStateWithLifecycle()
+    val gmailMessages by viewModel.gmailMessages.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    val topLevelRoutes = setOf(
+        Routes.DASHBOARD,
+        Routes.MODULES_HUB,
+        Routes.SCAN_HISTORY,
+        Routes.PROTECTION_SETTINGS
+    )
+
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusBanner()
+        }
+    }
+
+    LaunchedEffect(openScanId) {
+        if (openScanId != null && openScanId > 0L) {
+            viewModel.loadResultById(openScanId)
+            navController.navigate(Routes.detectionResult(openScanId))
+            onConsumeIntentExtras()
+        }
+    }
+
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) {
+            if (sharedIsUrl) {
+                navController.navigate(Routes.URL_PROTECTION)
+            } else {
+                navController.navigate(Routes.TRANSCRIPT_ANALYSIS)
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            if (currentRoute in topLevelRoutes) {
+                NavigationBar(windowInsets = WindowInsets.navigationBars) {
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.DASHBOARD,
+                        onClick = {
+                            navController.navigate(Routes.DASHBOARD) {
+                                popUpTo(Routes.DASHBOARD) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(Icons.Filled.Dashboard, contentDescription = "Dashboard") },
+                        label = { Text("Dashboard") },
+                        modifier = Modifier.testTag("nav_dashboard")
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.MODULES_HUB,
+                        onClick = {
+                            navController.navigate(Routes.MODULES_HUB) {
+                                popUpTo(Routes.DASHBOARD) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(Icons.Filled.Security, contentDescription = "Modules") },
+                        label = { Text("Modules") },
+                        modifier = Modifier.testTag("nav_modules")
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.SCAN_HISTORY,
+                        onClick = {
+                            navController.navigate(Routes.SCAN_HISTORY) {
+                                popUpTo(Routes.DASHBOARD) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(Icons.Filled.History, contentDescription = "History") },
+                        label = { Text("History") },
+                        modifier = Modifier.testTag("nav_history")
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.PROTECTION_SETTINGS,
+                        onClick = {
+                            navController.navigate(Routes.PROTECTION_SETTINGS) {
+                                popUpTo(Routes.DASHBOARD) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
+                        label = { Text("Settings") },
+                        modifier = Modifier.testTag("nav_settings")
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            NavHost(
+                navController = navController,
+                startDestination = Routes.SPLASH
+            ) {
+                composable(Routes.SPLASH) {
+                    SplashScreen(
+                        onboardingCompleted = uiState.settings.onboardingCompleted,
+                        onNavigateNext = { completed ->
+                            val target = if (completed) Routes.DASHBOARD else Routes.ONBOARDING
+                            navController.navigate(target) {
+                                popUpTo(Routes.SPLASH) { inclusive = true }
+                            }
+                        }
+                    )
+                }
+
+                composable(Routes.ONBOARDING) {
+                    OnboardingScreen(
+                        onGetStarted = { navController.navigate(Routes.PRIVACY_PERMISSIONS) },
+                        onSkipToDashboard = {
+                            viewModel.completeOnboarding()
+                            navController.navigate(Routes.DASHBOARD) {
+                                popUpTo(Routes.ONBOARDING) { inclusive = true }
+                            }
+                        }
+                    )
+                }
+
+                composable(Routes.PRIVACY_PERMISSIONS) {
+                    PrivacyPermissionsScreen(
+                        onFinishSetup = {
+                            viewModel.completeOnboarding()
+                            navController.navigate(Routes.DASHBOARD) {
+                                popUpTo(Routes.ONBOARDING) { inclusive = true }
+                            }
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.DASHBOARD) {
+                    HomeDashboardScreen(
+                        uiState = uiState,
+                        onNavigate = { route -> navController.navigate(route) },
+                        onSelectResult = viewModel::selectResult
+                    )
+                }
+
+                composable(Routes.MODULES_HUB) {
+                    ModulesHubScreen(
+                        uiState = uiState,
+                        onNavigate = { route -> navController.navigate(route) }
+                    )
+                }
+
+                composable(Routes.SMS_PROTECTION) {
+                    SmsProtectionScreen(
+                        uiState = uiState,
+                        onAnalyzeSms = viewModel::scanSms,
+                        onDeleteSms = viewModel::deleteSmsItem,
+                        onOpenResult = { id -> navController.navigate(Routes.detectionResult(id)) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.URL_PROTECTION) {
+                    UrlProtectionScreen(
+                        initialSharedUrl = if (sharedIsUrl) sharedText else null,
+                        onAnalyzeUrl = viewModel::scanUrl,
+                        evaluateUrlSync = viewModel::evaluateUrlSync,
+                        onOpenResult = { id -> navController.navigate(Routes.detectionResult(id)) },
+                        onBack = {
+                            onConsumeIntentExtras()
+                            navController.popBackStack()
+                        }
+                    )
+                }
+
+                composable(Routes.EMAIL_PROTECTION) {
+                    EmailProtectionScreen(
+                        uiState = uiState,
+                        gmailMessages = gmailMessages,
+                        onAnalyzeEmail = viewModel::scanEmail,
+                        onSaveVerifier = viewModel::saveOAuthVerifier,
+                        onRefreshGmail = viewModel::refreshGmailInbox,
+                        onRevokeGmail = viewModel::revokeGmailAccess,
+                        onOpenResult = { id -> navController.navigate(Routes.detectionResult(id)) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.CALL_PROTECTION) {
+                    CallProtectionScreen(
+                        uiState = uiState,
+                        onScreenCallerCheck = viewModel::screenCallerCheck,
+                        onSetCallerOverride = viewModel::setCallerOverride,
+                        onOpenTranscript = { navController.navigate(Routes.TRANSCRIPT_ANALYSIS) },
+                        onOpenResult = { id -> navController.navigate(Routes.detectionResult(id)) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.TRANSCRIPT_ANALYSIS) {
+                    TranscriptAnalysisScreen(
+                        initialSharedText = if (!sharedIsUrl) sharedText else null,
+                        onAnalyzeTranscript = viewModel::scanTranscript,
+                        onOpenResult = { id -> navController.navigate(Routes.detectionResult(id)) },
+                        onBack = {
+                            onConsumeIntentExtras()
+                            navController.popBackStack()
+                        }
+                    )
+                }
+
+                composable(
+                    route = Routes.DETECTION_RESULT,
+                    arguments = listOf(navArgument("scanId") { type = NavType.LongType })
+                ) { entry ->
+                    val scanId = entry.arguments?.getLong("scanId") ?: 0L
+                    DetectionResultScreen(
+                        scanId = scanId,
+                        activeResult = activeResult,
+                        onLoadById = viewModel::loadResultById,
+                        onRestoreQuarantined = viewModel::restoreQuarantined,
+                        onSubmitFeedback = viewModel::submitFeedback,
+                        onDelete = viewModel::deleteHistoryItem,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.SCAN_HISTORY) {
+                    ScanHistoryScreen(
+                        uiState = uiState,
+                        onSelectResult = viewModel::selectResult,
+                        onOpenResult = { id -> navController.navigate(Routes.detectionResult(id)) },
+                        onDeleteItem = viewModel::deleteHistoryItem,
+                        onClearAll = viewModel::clearAllHistory
+                    )
+                }
+
+                composable(Routes.SECURITY_STATISTICS) {
+                    SecurityStatisticsScreen(
+                        uiState = uiState,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.QUARANTINE) {
+                    QuarantineScreen(
+                        uiState = uiState,
+                        onRestore = viewModel::restoreQuarantined,
+                        onDelete = viewModel::deleteHistoryItem,
+                        onOpenResult = { id -> navController.navigate(Routes.detectionResult(id)) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.PROTECTION_SETTINGS) {
+                    ProtectionSettingsScreen(
+                        uiState = uiState,
+                        accountLabel = accountLabel,
+                        onSignOut = onSignOut,
+                        onSetModuleEnabled = viewModel::setModuleEnabled,
+                        onSetSensitivity = viewModel::setSensitivityMode,
+                        onSetAutoQuarantine = viewModel::setAutoQuarantine,
+                        onSetAutoBlockCalls = viewModel::setAutoBlockCalls,
+                        onSetRedactSensitive = viewModel::setRedactSensitive,
+                        onSetDarkTheme = viewModel::setDarkTheme,
+                        onUpdateBackendConfig = viewModel::updateBackendConfig,
+                        onTestBackend = viewModel::testBackendConnection,
+                        onNavigate = { route -> navController.navigate(route) }
+                    )
+                }
+
+                composable(Routes.PERMISSION_MANAGEMENT) {
+                    PermissionManagementScreen(
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.ABOUT) {
+                    AboutScreen(
+                        uiState = uiState,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+        }
+    }
+}

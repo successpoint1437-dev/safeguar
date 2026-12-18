@@ -1,0 +1,93 @@
+package com.example
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import androidx.work.Configuration
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import com.example.data.local.ProtectionPreferences
+import com.example.data.local.ShieldGuardDatabase
+import com.example.data.remote.CloudSyncRepository
+import com.example.data.repository.ShieldGuardRepository
+import com.example.engine.ProtectionEngine
+import com.example.ml.OnDeviceMlEngine
+import com.example.services.NotificationHelper
+import com.example.services.ProtectionMaintenanceWorker
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import java.util.concurrent.TimeUnit
+
+class ShieldGuardApp : Application(), Configuration.Provider {
+    val mlEngine: OnDeviceMlEngine by lazy { OnDeviceMlEngine.fromAssets(this) }
+    val protectionEngine: ProtectionEngine by lazy { ProtectionEngine(mlEngine) }
+    val database: ShieldGuardDatabase by lazy { ShieldGuardDatabase.getInstance(this) }
+    val preferences: ProtectionPreferences by lazy { ProtectionPreferences(this) }
+    val firestore: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+    }
+    val cloudSyncRepository: CloudSyncRepository by lazy {
+        CloudSyncRepository(firestore, Firebase.auth)
+    }
+    val repository: ShieldGuardRepository by lazy {
+        ShieldGuardRepository(
+            mlEngine = mlEngine,
+            protectionEngine = protectionEngine,
+            scanHistoryDao = database.scanHistoryDao(),
+            smsMessageDao = database.smsMessageDao(),
+            callerRiskDao = database.callerRiskDao(),
+            preferences = preferences,
+            cloudSync = cloudSyncRepository
+        )
+    }
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setMinimumLoggingLevel(android.util.Log.INFO)
+            .build()
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannels()
+        scheduleMaintenanceWork()
+    }
+
+    private fun createNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            val channels = listOf(
+                NotificationChannel(
+                    NotificationHelper.CHANNEL_SMS,
+                    getString(R.string.sms_notification_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply { description = "Alerts when incoming SMS messages are flagged as suspicious or quarantined." },
+                NotificationChannel(
+                    NotificationHelper.CHANNEL_CALL,
+                    getString(R.string.call_notification_channel_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply { description = "Caller-risk warnings from ShieldGuard Call Screening." },
+                NotificationChannel(
+                    NotificationHelper.CHANNEL_SECURITY,
+                    getString(R.string.security_notification_channel_name),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply { description = "Protection status and background maintenance updates." }
+            )
+            manager.createNotificationChannels(channels)
+        }
+    }
+
+    private fun scheduleMaintenanceWork() {
+        runCatching {
+            val work = PeriodicWorkRequestBuilder<ProtectionMaintenanceWorker>(12, TimeUnit.HOURS)
+                .build()
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "shieldguard_maintenance",
+                ExistingPeriodicWorkPolicy.KEEP,
+                work
+            )
+        }
+    }
+}

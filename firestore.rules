@@ -1,0 +1,223 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny safety net for all unspecified paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Security Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidRiskCategory(value) {
+      return value is string && value in ['LOWER_RISK', 'UNCERTAIN', 'HIGH_RISK', 'CONFIRMED_THREAT'];
+    }
+
+    function isValidProtectionAction(value) {
+      return value is string && value in ['ALLOWED', 'WARNED', 'QUARANTINED', 'BLOCKED'];
+    }
+
+    function isValidModule(value) {
+      return value is string && value in ['SMS', 'URL', 'EMAIL', 'CALL_SCREEN', 'CALL_TRANSCRIPT'];
+    }
+
+    function isValidScore(value) {
+      return (value is float || value is int) && value >= 0.0 && value <= 1.0;
+    }
+
+    function isBoundedStringList(value, maxLen) {
+      return value is list &&
+             value.size() <= maxLen &&
+             (value.size() == 0 || (value[0] is string && value[0].size() <= 200));
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             data.sensitivityMode is string && data.sensitivityMode in ['BALANCED', 'STRICT'] &&
+             data.autoQuarantineEnabled is bool &&
+             data.autoBlockConfirmedCalls is bool &&
+             data.redactSensitiveHistory is bool;
+    }
+
+    function isValidCloudScanRecord(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.localScanId is int && data.localScanId >= 0 &&
+             isValidModule(data.module) &&
+             data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 160 &&
+             data.analyzedPreview is string && data.analyzedPreview.size() <= 600 &&
+             data.predictionLabel is string && data.predictionLabel.size() >= 1 && data.predictionLabel.size() <= 80 &&
+             isValidScore(data.calibratedScore) &&
+             isValidRiskCategory(data.riskCategory) &&
+             isValidProtectionAction(data.protectionAction) &&
+             data.modelVersion is string && data.modelVersion.size() >= 1 && data.modelVersion.size() <= 60 &&
+             data.modelAlgorithm is string && data.modelAlgorithm.size() >= 1 && data.modelAlgorithm.size() <= 80 &&
+             isBoundedStringList(data.indicators, 10) &&
+             isBoundedStringList(data.recommendations, 10) &&
+             data.quarantined is bool &&
+             (!('userFeedback' in data) || (data.userFeedback is string && data.userFeedback.size() <= 120)) &&
+             data.clientTimestampMillis is int && data.clientTimestampMillis >= 0;
+    }
+
+    function isValidCloudCallerRule(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 1 && data.phoneNumber.size() <= 40 &&
+             isValidRiskCategory(data.riskCategory) &&
+             isValidScore(data.lastScore) &&
+             isValidProtectionAction(data.lastAction) &&
+             data.stirShakenStatus is int && data.stirShakenStatus >= -1 && data.stirShakenStatus <= 1 &&
+             data.reportCount is int && data.reportCount >= 0 &&
+             data.whitelisted is bool &&
+             data.blacklisted is bool &&
+             data.lastReason is string && data.lastReason.size() <= 200;
+    }
+
+    // --- Collection Match Rules ---
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'sensitivityMode',
+                         'autoQuarantineEnabled', 'autoBlockConfirmedCalls',
+                         'redactSensitiveHistory', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'sensitivityMode',
+                         'autoQuarantineEnabled', 'autoBlockConfirmedCalls',
+                         'redactSensitiveHistory', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'email', 'sensitivityMode',
+                         'autoQuarantineEnabled', 'autoBlockConfirmedCalls',
+                         'redactSensitiveHistory', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /scans/{scanId} {
+        allow get: if isOwner(userId) && isValidId(scanId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(scanId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'localScanId', 'module', 'sourceLabel',
+                           'analyzedPreview', 'predictionLabel', 'calibratedScore',
+                           'riskCategory', 'protectionAction', 'modelVersion',
+                           'modelAlgorithm', 'indicators', 'recommendations',
+                           'quarantined', 'clientTimestampMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'localScanId', 'module', 'sourceLabel',
+                           'analyzedPreview', 'predictionLabel', 'calibratedScore',
+                           'riskCategory', 'protectionAction', 'modelVersion',
+                           'modelAlgorithm', 'indicators', 'recommendations',
+                           'quarantined', 'userFeedback', 'clientTimestampMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidCloudScanRecord(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(scanId) &&
+                         isValidCloudScanRecord(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'quarantined', 'protectionAction', 'userFeedback', 'updatedAt'
+                           ]) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'userFeedback', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(scanId);
+      }
+
+      match /callers/{callerId} {
+        allow get: if isOwner(userId) && isValidId(callerId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(callerId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'phoneNumber', 'riskCategory', 'lastScore',
+                           'lastAction', 'stirShakenStatus', 'reportCount',
+                           'whitelisted', 'blacklisted', 'lastReason',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'phoneNumber', 'riskCategory', 'lastScore',
+                           'lastAction', 'stirShakenStatus', 'reportCount',
+                           'whitelisted', 'blacklisted', 'lastReason',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidCloudCallerRule(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(callerId) &&
+                         isValidCloudCallerRule(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'riskCategory', 'lastScore', 'lastAction',
+                           'stirShakenStatus', 'reportCount', 'whitelisted',
+                           'blacklisted', 'lastReason', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(callerId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ShieldGuard",
+  "description": "AI-Powered Real-Time Digital Scam Detection and Protection System for Android using on-device Machine Learning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

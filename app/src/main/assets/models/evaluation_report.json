@@ -1,0 +1,310 @@
+{
+  "generated_at_utc": "2026-12-18T15:40:53.045519+00:00",
+  "seed": 42,
+  "models": {
+    "sms": {
+      "dataset_records_deduplicated": 120,
+      "splits": {
+        "train": 84,
+        "val": 18,
+        "test": 18
+      },
+      "class_balance": {
+        "positive": 60,
+        "negative": 60
+      },
+      "vocab_size": 166,
+      "primary_algorithm": "TF-IDF + L2 Logistic Regression",
+      "validation_metrics": {
+        "samples": 18,
+        "accuracy": 0.7222,
+        "precision": 0.7,
+        "recall": 0.7778,
+        "f1_score": 0.7368,
+        "false_positive_rate": 0.3333,
+        "false_negative_rate": 0.2222,
+        "confusion_matrix": {
+          "tp": 7,
+          "fp": 3,
+          "tn": 6,
+          "fn": 2
+        }
+      },
+      "test_metrics": {
+        "samples": 18,
+        "accuracy": 0.8333,
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1_score": 0.8571,
+        "false_positive_rate": 0.3333,
+        "false_negative_rate": 0.0,
+        "confusion_matrix": {
+          "tp": 9,
+          "fp": 3,
+          "tn": 6,
+          "fn": 0
+        }
+      },
+      "algorithm_comparison_test": {
+        "logistic_regression": {
+          "samples": 18,
+          "accuracy": 0.8333,
+          "precision": 0.75,
+          "recall": 1.0,
+          "f1_score": 0.8571,
+          "false_positive_rate": 0.3333,
+          "false_negative_rate": 0.0,
+          "confusion_matrix": {
+            "tp": 9,
+            "fp": 3,
+            "tn": 6,
+            "fn": 0
+          }
+        },
+        "multinomial_nb": {
+          "samples": 18,
+          "accuracy": 0.7778,
+          "precision": 0.6923,
+          "recall": 1.0,
+          "f1_score": 0.8182,
+          "false_positive_rate": 0.4444,
+          "false_negative_rate": 0.0,
+          "confusion_matrix": {
+            "tp": 9,
+            "fp": 4,
+            "tn": 5,
+            "fn": 0
+          }
+        }
+      }
+    },
+    "url": {
+      "dataset_records_deduplicated": 120,
+      "splits": {
+        "train": 84,
+        "val": 18,
+        "test": 18
+      },
+      "class_balance": {
+        "positive": 60,
+        "negative": 60
+      },
+      "feature_count": 16,
+      "primary_algorithm": "Structural URL Features + Random Forest (25 trees)",
+      "validation_metrics": {
+        "samples": 18,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "confusion_matrix": {
+          "tp": 9,
+          "fp": 0,
+          "tn": 9,
+          "fn": 0
+        }
+      },
+      "test_metrics": {
+        "samples": 18,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "confusion_matrix": {
+          "tp": 9,
+          "fp": 0,
+          "tn": 9,
+          "fn": 0
+        }
+      },
+      "algorithm_comparison_test": {
+        "random_forest_25": {
+          "samples": 18,
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1_score": 1.0,
+          "false_positive_rate": 0.0,
+          "false_negative_rate": 0.0,
+          "confusion_matrix": {
+            "tp": 9,
+            "fp": 0,
+            "tn": 9,
+            "fn": 0
+          }
+        },
+        "single_decision_tree": {
+          "samples": 18,
+          "accuracy": 1.0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1_score": 1.0,
+          "false_positive_rate": 0.0,
+          "false_negative_rate": 0.0,
+          "confusion_matrix": {
+            "tp": 9,
+            "fp": 0,
+            "tn": 9,
+            "fn": 0
+          }
+        }
+      }
+    },
+    "email": {
+      "dataset_records_deduplicated": 80,
+      "splits": {
+        "train": 56,
+        "val": 12,
+        "test": 12
+      },
+      "class_balance": {
+        "positive": 40,
+        "negative": 40
+      },
+      "vocab_size": 156,
+      "primary_algorithm": "TF-IDF + Multinomial Naive Bayes",
+      "validation_metrics": {
+        "samples": 12,
+        "accuracy": 0.9167,
+        "precision": 1.0,
+        "recall": 0.8333,
+        "f1_score": 0.9091,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.1667,
+        "confusion_matrix": {
+          "tp": 5,
+          "fp": 0,
+          "tn": 6,
+          "fn": 1
+        }
+      },
+      "test_metrics": {
+        "samples": 12,
+        "accuracy": 0.75,
+        "precision": 0.7143,
+        "recall": 0.8333,
+        "f1_score": 0.7692,
+        "false_positive_rate": 0.3333,
+        "false_negative_rate": 0.1667,
+        "confusion_matrix": {
+          "tp": 5,
+          "fp": 2,
+          "tn": 4,
+          "fn": 1
+        }
+      },
+      "algorithm_comparison_test": {
+        "multinomial_nb": {
+          "samples": 12,
+          "accuracy": 0.75,
+          "precision": 0.7143,
+          "recall": 0.8333,
+          "f1_score": 0.7692,
+          "false_positive_rate": 0.3333,
+          "false_negative_rate": 0.1667,
+          "confusion_matrix": {
+            "tp": 5,
+            "fp": 2,
+            "tn": 4,
+            "fn": 1
+          }
+        },
+        "logistic_regression": {
+          "samples": 12,
+          "accuracy": 0.75,
+          "precision": 0.7143,
+          "recall": 0.8333,
+          "f1_score": 0.7692,
+          "false_positive_rate": 0.3333,
+          "false_negative_rate": 0.1667,
+          "confusion_matrix": {
+            "tp": 5,
+            "fp": 2,
+            "tn": 4,
+            "fn": 1
+          }
+        }
+      }
+    },
+    "call_transcript": {
+      "dataset_records_deduplicated": 60,
+      "splits": {
+        "train": 42,
+        "val": 8,
+        "test": 10
+      },
+      "class_balance": {
+        "positive": 30,
+        "negative": 30
+      },
+      "vocab_size": 144,
+      "primary_algorithm": "TF-IDF + L2 Logistic Regression",
+      "validation_metrics": {
+        "samples": 8,
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0,
+        "confusion_matrix": {
+          "tp": 4,
+          "fp": 0,
+          "tn": 4,
+          "fn": 0
+        }
+      },
+      "test_metrics": {
+        "samples": 10,
+        "accuracy": 0.9,
+        "precision": 1.0,
+        "recall": 0.8,
+        "f1_score": 0.8889,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.2,
+        "confusion_matrix": {
+          "tp": 4,
+          "fp": 0,
+          "tn": 5,
+          "fn": 1
+        }
+      },
+      "algorithm_comparison_test": {
+        "logistic_regression": {
+          "samples": 10,
+          "accuracy": 0.9,
+          "precision": 1.0,
+          "recall": 0.8,
+          "f1_score": 0.8889,
+          "false_positive_rate": 0.0,
+          "false_negative_rate": 0.2,
+          "confusion_matrix": {
+            "tp": 4,
+            "fp": 0,
+            "tn": 5,
+            "fn": 1
+          }
+        },
+        "multinomial_nb": {
+          "samples": 10,
+          "accuracy": 0.9,
+          "precision": 1.0,
+          "recall": 0.8,
+          "f1_score": 0.8889,
+          "false_positive_rate": 0.0,
+          "false_negative_rate": 0.2,
+          "confusion_matrix": {
+            "tp": 4,
+            "fp": 0,
+            "tn": 5,
+            "fn": 1
+          }
+        }
+      }
+    }
+  }
+}

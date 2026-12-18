@@ -1,0 +1,256 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user's ShieldGuard protection preferences and cloud sync profile.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching the parent document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name or fallback account label (1-80 chars)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional Google account email (0-160 chars)."
+        },
+        "sensitivityMode": {
+          "type": "string",
+          "enum": ["BALANCED", "STRICT"],
+          "description": "Active protection engine risk threshold mode."
+        },
+        "autoQuarantineEnabled": {
+          "type": "boolean",
+          "description": "Whether confirmed SMS scams are automatically moved to quarantine."
+        },
+        "autoBlockConfirmedCalls": {
+          "type": "boolean",
+          "description": "Whether confirmed spoofed callers are automatically blocked."
+        },
+        "redactSensitiveHistory": {
+          "type": "boolean",
+          "description": "Whether OTPs, PINs, and card numbers are redacted prior to saving."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) of latest update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "sensitivityMode",
+        "autoQuarantineEnabled",
+        "autoBlockConfirmedCalls",
+        "redactSensitiveHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudScanRecord": {
+      "title": "CloudScanRecord",
+      "description": "Privacy-redacted on-device ML risk assessment synced to the authenticated user's Firestore subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent /users/{userId} wildcard."
+        },
+        "localScanId": {
+          "type": "integer",
+          "description": "Local Room primary key for cross-device correlation."
+        },
+        "module": {
+          "type": "string",
+          "enum": ["SMS", "URL", "EMAIL", "CALL_SCREEN", "CALL_TRANSCRIPT"],
+          "description": "Detection module that produced this assessment."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "description": "Redacted sender, domain, or caller label (1-160 chars)."
+        },
+        "analyzedPreview": {
+          "type": "string",
+          "description": "Privacy-redacted snippet of analyzed content (0-600 chars)."
+        },
+        "predictionLabel": {
+          "type": "string",
+          "description": "Model classification label (1-80 chars)."
+        },
+        "calibratedScore": {
+          "type": "number",
+          "description": "Calibrated scam probability between 0.0 and 1.0."
+        },
+        "riskCategory": {
+          "type": "string",
+          "enum": ["LOWER_RISK", "UNCERTAIN", "HIGH_RISK", "CONFIRMED_THREAT"],
+          "description": "Normalized risk category."
+        },
+        "protectionAction": {
+          "type": "string",
+          "enum": ["ALLOWED", "WARNED", "QUARANTINED", "BLOCKED"],
+          "description": "Action taken by ProtectionEngine."
+        },
+        "modelVersion": {
+          "type": "string",
+          "description": "Bundled ML model artifact version string."
+        },
+        "modelAlgorithm": {
+          "type": "string",
+          "description": "Trained ML algorithm name."
+        },
+        "indicators": {
+          "type": "array",
+          "description": "Up to 10 top explanatory indicators."
+        },
+        "recommendations": {
+          "type": "array",
+          "description": "Up to 10 recommended user safety actions."
+        },
+        "quarantined": {
+          "type": "boolean",
+          "description": "Whether the scanned item is currently quarantined."
+        },
+        "userFeedback": {
+          "type": "string",
+          "description": "Optional user false-positive or accuracy feedback (<=120 chars)."
+        },
+        "clientTimestampMillis": {
+          "type": "integer",
+          "description": "Client epoch milliseconds when local scan occurred."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when synced."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when updated."
+        }
+      },
+      "required": [
+        "userId",
+        "localScanId",
+        "module",
+        "sourceLabel",
+        "analyzedPreview",
+        "predictionLabel",
+        "calibratedScore",
+        "riskCategory",
+        "protectionAction",
+        "modelVersion",
+        "modelAlgorithm",
+        "indicators",
+        "recommendations",
+        "quarantined",
+        "clientTimestampMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudCallerRule": {
+      "title": "CloudCallerRule",
+      "description": "Per-user caller reputation, STIR/SHAKEN status, and whitelist/blacklist override.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent /users/{userId} wildcard."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Caller number string (1-40 chars)."
+        },
+        "riskCategory": {
+          "type": "string",
+          "enum": ["LOWER_RISK", "UNCERTAIN", "HIGH_RISK", "CONFIRMED_THREAT"],
+          "description": "Latest caller risk category."
+        },
+        "lastScore": {
+          "type": "number",
+          "description": "Latest calibrated caller risk score (0.0-1.0)."
+        },
+        "lastAction": {
+          "type": "string",
+          "enum": ["ALLOWED", "WARNED", "QUARANTINED", "BLOCKED"],
+          "description": "Latest CallScreeningService action."
+        },
+        "stirShakenStatus": {
+          "type": "integer",
+          "description": "Carrier STIR/SHAKEN verification code (-1, 0, or 1)."
+        },
+        "reportCount": {
+          "type": "integer",
+          "description": "Observed risky event count (>= 0)."
+        },
+        "whitelisted": {
+          "type": "boolean",
+          "description": "Whether user trusted this caller."
+        },
+        "blacklisted": {
+          "type": "boolean",
+          "description": "Whether user blocked this caller."
+        },
+        "lastReason": {
+          "type": "string",
+          "description": "Summary reason string (0-200 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) when updated."
+        }
+      },
+      "required": [
+        "userId",
+        "phoneNumber",
+        "riskCategory",
+        "lastScore",
+        "lastAction",
+        "stirShakenStatus",
+        "reportCount",
+        "whitelisted",
+        "blacklisted",
+        "lastReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Per-user protection configuration and profile isolated to the authenticated Google user."
+    },
+    "/users/{userId}/scans/{scanId}": {
+      "schema": {
+        "$ref": "#/entities/CloudScanRecord"
+      },
+      "description": "Per-user subcollection of privacy-redacted ML scan results and quarantine states."
+    },
+    "/users/{userId}/callers/{callerId}": {
+      "schema": {
+        "$ref": "#/entities/CloudCallerRule"
+      },
+      "description": "Per-user subcollection of caller screening reputation and allow/block overrides."
+    }
+  }
+}
