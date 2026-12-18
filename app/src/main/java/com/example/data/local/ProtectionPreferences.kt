@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
@@ -31,7 +32,10 @@ data class UserProtectionSettings(
     val backendBaseUrl: String = BuildConfig.SHIELDGUARD_BACKEND_URL,
     val gmailAccessToken: String = "",
     val gmailAccountEmail: String = "",
-    val gmailOAuthCodeVerifier: String = ""
+    val gmailOAuthCodeVerifier: String = "",
+    val autoMediaScanEnabled: Boolean = false,
+    val externalAiMediaConsent: Boolean = false,
+    val lastGalleryScanMillis: Long = 0L
 )
 
 class ProtectionPreferences(private val context: Context) {
@@ -51,6 +55,9 @@ class ProtectionPreferences(private val context: Context) {
         val GMAIL_TOKEN = stringPreferencesKey("gmail_access_token")
         val GMAIL_EMAIL = stringPreferencesKey("gmail_account_email")
         val GMAIL_VERIFIER = stringPreferencesKey("gmail_code_verifier")
+        val AUTO_MEDIA_SCAN = booleanPreferencesKey("auto_media_scan_enabled")
+        val EXTERNAL_AI_MEDIA_CONSENT = booleanPreferencesKey("external_ai_media_consent")
+        val LAST_GALLERY_SCAN = longPreferencesKey("last_gallery_scan_millis")
     }
 
     private val defaultBackendUrl =
@@ -75,7 +82,10 @@ class ProtectionPreferences(private val context: Context) {
             backendBaseUrl = prefs[Keys.BACKEND_URL] ?: defaultBackendUrl,
             gmailAccessToken = prefs[Keys.GMAIL_TOKEN] ?: "",
             gmailAccountEmail = prefs[Keys.GMAIL_EMAIL] ?: "",
-            gmailOAuthCodeVerifier = prefs[Keys.GMAIL_VERIFIER] ?: ""
+            gmailOAuthCodeVerifier = prefs[Keys.GMAIL_VERIFIER] ?: "",
+            autoMediaScanEnabled = prefs[Keys.AUTO_MEDIA_SCAN] ?: false,
+            externalAiMediaConsent = prefs[Keys.EXTERNAL_AI_MEDIA_CONSENT] ?: false,
+            lastGalleryScanMillis = prefs[Keys.LAST_GALLERY_SCAN] ?: 0L
         )
     }
 
@@ -139,5 +149,17 @@ class ProtectionPreferences(private val context: Context) {
             it.remove(Keys.GMAIL_EMAIL)
             it.remove(Keys.GMAIL_VERIFIER)
         }
+    }
+
+    suspend fun setAutoMediaScanEnabled(enabled: Boolean) {
+        context.protectionDataStore.edit { it[Keys.AUTO_MEDIA_SCAN] = enabled }
+    }
+
+    suspend fun setExternalAiMediaConsent(consented: Boolean) {
+        context.protectionDataStore.edit { it[Keys.EXTERNAL_AI_MEDIA_CONSENT] = consented }
+    }
+
+    suspend fun setLastGalleryScanMillis(timestampMillis: Long) {
+        context.protectionDataStore.edit { it[Keys.LAST_GALLERY_SCAN] = timestampMillis }
     }
 }

@@ -5,7 +5,9 @@ enum class DetectionModule(val displayName: String) {
     URL("URL Phishing"),
     EMAIL("Email Guard"),
     CALL_SCREEN("Call Screening"),
-    CALL_TRANSCRIPT("Transcript AI")
+    CALL_TRANSCRIPT("Transcript AI"),
+    MEDIA_SECURITY("Media Security"),
+    GALLERY_SECURITY("Gallery Security")
 }
 
 enum class RiskCategory(val label: String, val severityRank: Int) {

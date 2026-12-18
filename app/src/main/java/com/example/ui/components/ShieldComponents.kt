@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
@@ -79,6 +81,8 @@ fun moduleIcon(module: DetectionModule): ImageVector = when (module) {
     DetectionModule.EMAIL -> Icons.Filled.Email
     DetectionModule.CALL_SCREEN -> Icons.Filled.Call
     DetectionModule.CALL_TRANSCRIPT -> Icons.Filled.RecordVoiceOver
+    DetectionModule.MEDIA_SECURITY -> Icons.Filled.PermMedia
+    DetectionModule.GALLERY_SECURITY -> Icons.Filled.PhotoLibrary
 }
 
 fun formatTimestamp(millis: Long): String {

@@ -13,6 +13,7 @@ import com.example.data.local.ShieldGuardDatabase
 import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.ShieldGuardRepository
 import com.example.engine.ProtectionEngine
+import com.example.media.UniversalMediaSecurityEngine
 import com.example.ml.OnDeviceMlEngine
 import com.example.services.NotificationHelper
 import com.example.services.ProtectionMaintenanceWorker
@@ -41,6 +42,17 @@ class ShieldGuardApp : Application(), Configuration.Provider {
             callerRiskDao = database.callerRiskDao(),
             preferences = preferences,
             cloudSync = cloudSyncRepository
+        )
+    }
+    val mediaSecurityEngine: UniversalMediaSecurityEngine by lazy {
+        UniversalMediaSecurityEngine(
+            context = this,
+            mlEngine = mlEngine,
+            protectionEngine = protectionEngine,
+            mediaFindingDao = database.mediaFindingDao(),
+            mediaScanQueueDao = database.mediaScanQueueDao(),
+            scanHistoryDao = database.scanHistoryDao(),
+            preferences = preferences
         )
     }
 

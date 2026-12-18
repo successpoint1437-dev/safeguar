@@ -1,6 +1,8 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -48,6 +50,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.local.UserProtectionSettings
+import com.example.ui.MediaSecurityViewModel
 import com.example.ui.ShieldGuardViewModel
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOut
@@ -56,7 +59,9 @@ import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CallProtectionScreen
 import com.example.ui.screens.DetectionResultScreen
 import com.example.ui.screens.EmailProtectionScreen
+import com.example.ui.screens.GallerySecurityScreen
 import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.MediaSecurityScreen
 import com.example.ui.screens.ModulesHubScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PermissionManagementScreen
@@ -90,6 +95,8 @@ class MainActivity : ComponentActivity() {
 
     private var sharedTextState by mutableStateOf<String?>(null)
     private var sharedIsUrlState by mutableStateOf(false)
+    private var sharedMediaUrisState by mutableStateOf<List<Uri>>(emptyList())
+    private var openGallerySecurityState by mutableStateOf(false)
     private var openScanIdState by mutableStateOf<Long?>(null)
     private var pendingGmailCodeState by mutableStateOf<String?>(null)
 
@@ -108,11 +115,23 @@ class MainActivity : ComponentActivity() {
                     app = app,
                     sharedText = sharedTextState,
                     sharedIsUrl = sharedIsUrlState,
+                    sharedMediaUris = sharedMediaUrisState,
+                    openGallerySecurity = openGallerySecurityState,
                     openScanId = openScanIdState,
                     pendingGmailCode = pendingGmailCodeState,
                     onConsumeIntentExtras = {
                         sharedTextState = null
                         openScanIdState = null
+                    },
+                    onConsumeSharedMedia = {
+                        sharedMediaUrisState = emptyList()
+                    },
+                    onConsumeGalleryFlag = {
+                        openGallerySecurityState = false
+                    },
+                    onSetManualInspectUrl = { url ->
+                        sharedTextState = url
+                        sharedIsUrlState = true
                     },
                     onConsumeGmailCode = {
                         pendingGmailCodeState = null
@@ -134,6 +153,9 @@ class MainActivity : ComponentActivity() {
         if (scanId > 0L) {
             openScanIdState = scanId
         }
+        if (intent.getBooleanExtra("open_gallery_security", false)) {
+            openGallerySecurityState = true
+        }
         if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!shared.isNullOrBlank()) {
@@ -141,6 +163,26 @@ class MainActivity : ComponentActivity() {
                 sharedIsUrlState = shared.startsWith("http://", ignoreCase = true) ||
                     shared.startsWith("https://", ignoreCase = true) ||
                     Regex("""^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/.*)?$""").matches(shared)
+            }
+        } else if (intent.action == Intent.ACTION_SEND && isSupportedMediaMime(intent.type)) {
+            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
+            if (uri != null) {
+                sharedMediaUrisState = listOf(uri)
+            }
+        } else if (intent.action == Intent.ACTION_SEND_MULTIPLE && isSupportedMediaMime(intent.type)) {
+            val uris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            if (!uris.isNullOrEmpty()) {
+                sharedMediaUrisState = uris
             }
         }
         val data = intent.data
@@ -151,6 +193,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun isSupportedMediaMime(mime: String?): Boolean {
+        if (mime == null) return false
+        return mime.startsWith("image/", ignoreCase = true) ||
+            mime.equals("application/pdf", ignoreCase = true) ||
+            mime.equals("application/vnd.android.package-archive", ignoreCase = true) ||
+            mime.startsWith("text/", ignoreCase = true)
+    }
 }
 
 @Composable
@@ -158,9 +208,14 @@ private fun ShieldGuardAuthGate(
     app: ShieldGuardApp,
     sharedText: String?,
     sharedIsUrl: Boolean,
+    sharedMediaUris: List<Uri>,
+    openGallerySecurity: Boolean,
     openScanId: Long?,
     pendingGmailCode: String?,
     onConsumeIntentExtras: () -> Unit,
+    onConsumeSharedMedia: () -> Unit,
+    onConsumeGalleryFlag: () -> Unit,
+    onSetManualInspectUrl: (String) -> Unit,
     onConsumeGmailCode: () -> Unit
 ) {
     val auth = remember { Firebase.auth }
@@ -197,6 +252,18 @@ private fun ShieldGuardAuthGate(
                     }
                 }
             )
+            val mediaViewModel: MediaSecurityViewModel = viewModel(
+                key = "media_$uid",
+                factory = viewModelFactory {
+                    initializer {
+                        val application = checkNotNull(this[APPLICATION_KEY]) as ShieldGuardApp
+                        MediaSecurityViewModel(
+                            mediaEngine = application.mediaSecurityEngine,
+                            preferences = application.preferences
+                        )
+                    }
+                }
+            )
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
             val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -216,6 +283,7 @@ private fun ShieldGuardAuthGate(
 
             ShieldGuardRoot(
                 viewModel = viewModel,
+                mediaViewModel = mediaViewModel,
                 accountLabel = user.email ?: user.displayName ?: uid,
                 onSignOut = {
                     signOut(
@@ -225,8 +293,13 @@ private fun ShieldGuardAuthGate(
                 },
                 sharedText = sharedText,
                 sharedIsUrl = sharedIsUrl,
+                sharedMediaUris = sharedMediaUris,
+                openGallerySecurity = openGallerySecurity,
                 openScanId = openScanId,
-                onConsumeIntentExtras = onConsumeIntentExtras
+                onConsumeIntentExtras = onConsumeIntentExtras,
+                onConsumeSharedMedia = onConsumeSharedMedia,
+                onConsumeGalleryFlag = onConsumeGalleryFlag,
+                onSetManualInspectUrl = onSetManualInspectUrl
             )
         }
     }
@@ -235,18 +308,25 @@ private fun ShieldGuardAuthGate(
 @Composable
 private fun ShieldGuardRoot(
     viewModel: ShieldGuardViewModel,
+    mediaViewModel: MediaSecurityViewModel,
     accountLabel: String,
     onSignOut: () -> Unit,
     sharedText: String?,
     sharedIsUrl: Boolean,
+    sharedMediaUris: List<Uri>,
+    openGallerySecurity: Boolean,
     openScanId: Long?,
-    onConsumeIntentExtras: () -> Unit
+    onConsumeIntentExtras: () -> Unit,
+    onConsumeSharedMedia: () -> Unit,
+    onConsumeGalleryFlag: () -> Unit,
+    onSetManualInspectUrl: (String) -> Unit
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeResult by viewModel.activeResult.collectAsStateWithLifecycle()
     val gmailMessages by viewModel.gmailMessages.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val mediaBanner by mediaViewModel.bannerMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -267,11 +347,32 @@ private fun ShieldGuardRoot(
         }
     }
 
+    LaunchedEffect(mediaBanner) {
+        val msg = mediaBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            mediaViewModel.clearBanner()
+        }
+    }
+
     LaunchedEffect(openScanId) {
         if (openScanId != null && openScanId > 0L) {
             viewModel.loadResultById(openScanId)
             navController.navigate(Routes.detectionResult(openScanId))
             onConsumeIntentExtras()
+        }
+    }
+
+    LaunchedEffect(openGallerySecurity) {
+        if (openGallerySecurity) {
+            navController.navigate(Routes.GALLERY_SECURITY)
+            onConsumeGalleryFlag()
+        }
+    }
+
+    LaunchedEffect(sharedMediaUris) {
+        if (sharedMediaUris.isNotEmpty()) {
+            navController.navigate(Routes.MEDIA_SECURITY)
         }
     }
 
@@ -532,6 +633,31 @@ private fun ShieldGuardRoot(
                 composable(Routes.ABOUT) {
                     AboutScreen(
                         uiState = uiState,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.MEDIA_SECURITY) {
+                    MediaSecurityScreen(
+                        viewModel = mediaViewModel,
+                        initialSharedUris = sharedMediaUris,
+                        onConsumeSharedUris = onConsumeSharedMedia,
+                        onOpenGalleryScanner = { navController.navigate(Routes.GALLERY_SECURITY) },
+                        onInspectUrlInBrowser = { url ->
+                            onSetManualInspectUrl(url)
+                            navController.navigate(Routes.URL_PROTECTION)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.GALLERY_SECURITY) {
+                    GallerySecurityScreen(
+                        viewModel = mediaViewModel,
+                        onInspectUrlInBrowser = { url ->
+                            onSetManualInspectUrl(url)
+                            navController.navigate(Routes.URL_PROTECTION)
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 }

@@ -18,6 +18,8 @@ object Routes {
     const val PROTECTION_SETTINGS = "protection_settings"
     const val PERMISSION_MANAGEMENT = "permission_management"
     const val ABOUT = "about"
+    const val MEDIA_SECURITY = "media_security"
+    const val GALLERY_SECURITY = "gallery_security"
 
     fun detectionResult(scanId: Long) = "detection_result/$scanId"
 }

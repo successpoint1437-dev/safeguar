@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.GppGood
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
@@ -286,6 +288,26 @@ fun HomeDashboardScreen(
                             onClick = { onNavigate(Routes.CALL_PROTECTION) }
                         )
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ModuleQuickTile(
+                            title = "Media Security",
+                            subtitle = "OCR • QR • PDF • APK",
+                            enabled = true,
+                            icon = Icons.Filled.PermMedia,
+                            modifier = Modifier.weight(1f),
+                            testTag = "tile_media_security",
+                            onClick = { onNavigate(Routes.MEDIA_SECURITY) }
+                        )
+                        ModuleQuickTile(
+                            title = "Gallery Scanner",
+                            subtitle = "Photos & Screenshots",
+                            enabled = settings.autoMediaScanEnabled,
+                            icon = Icons.Filled.PhotoLibrary,
+                            modifier = Modifier.weight(1f),
+                            testTag = "tile_gallery_security",
+                            onClick = { onNavigate(Routes.GALLERY_SECURITY) }
+                        )
+                    }
                 }
             }
 
@@ -465,6 +487,24 @@ fun ModulesHubScreen(
                     desc = "Analyze shared or pasted call transcripts for impersonation, urgency, and credential theft.",
                     badge = "TF-IDF + LR",
                     onClick = { onNavigate(Routes.TRANSCRIPT_ANALYSIS) }
+                )
+            }
+            item {
+                ModuleDirectoryCard(
+                    icon = Icons.Filled.PermMedia,
+                    title = "Universal Media Security",
+                    desc = "Inspect shared WhatsApp images, screenshots, PDFs, documents, QR codes, and static APKs locally.",
+                    badge = "ML Kit + Static",
+                    onClick = { onNavigate(Routes.MEDIA_SECURITY) }
+                )
+            }
+            item {
+                ModuleDirectoryCard(
+                    icon = Icons.Filled.PhotoLibrary,
+                    title = "Gallery Security Scanner",
+                    desc = "Scan accessible gallery images and screenshots with partial-access support and background monitoring.",
+                    badge = if (uiState.settings.autoMediaScanEnabled) "Auto ON" else "Manual",
+                    onClick = { onNavigate(Routes.GALLERY_SECURITY) }
                 )
             }
             item {

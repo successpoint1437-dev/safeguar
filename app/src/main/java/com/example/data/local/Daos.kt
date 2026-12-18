@@ -68,3 +68,61 @@ interface CallerRiskDao {
     @Query("DELETE FROM caller_risks WHERE phoneNumber = :number")
     suspend fun deleteByNumber(number: String)
 }
+
+@Dao
+interface MediaFindingDao {
+    @Query("SELECT * FROM media_findings ORDER BY scannedAtMillis DESC")
+    fun observeAll(): Flow<List<MediaFindingEntity>>
+
+    @Query("SELECT * FROM media_findings WHERE isScreenshot = 1 ORDER BY scannedAtMillis DESC")
+    fun observeScreenshots(): Flow<List<MediaFindingEntity>>
+
+    @Query("SELECT * FROM media_findings WHERE sha256Hash = :hash LIMIT 1")
+    suspend fun findByHash(hash: String): MediaFindingEntity?
+
+    @Query("SELECT * FROM media_findings WHERE contentUri = :uri LIMIT 1")
+    suspend fun findByUri(uri: String): MediaFindingEntity?
+
+    @Query("SELECT * FROM media_findings WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): MediaFindingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: MediaFindingEntity): Long
+
+    @Query("UPDATE media_findings SET reviewStatus = :status WHERE id = :id")
+    suspend fun updateReviewStatus(id: Long, status: String)
+
+    @Query("DELETE FROM media_findings WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM media_findings WHERE contentUri = :uri")
+    suspend fun deleteByUri(uri: String)
+
+    @Query("DELETE FROM media_findings")
+    suspend fun clearAll()
+}
+
+@Dao
+interface MediaScanQueueDao {
+    @Query("SELECT * FROM media_scan_queue WHERE status IN ('QUEUED', 'IN_PROGRESS') ORDER BY enqueuedAtMillis ASC LIMIT :limit")
+    suspend fun getPending(limit: Int = 50): List<MediaScanQueueEntity>
+
+    @Query("UPDATE media_scan_queue SET status = 'QUEUED' WHERE status = 'IN_PROGRESS'")
+    suspend fun resetInProgressToQueued()
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun enqueueAll(items: List<MediaScanQueueEntity>)
+
+    @Query("UPDATE media_scan_queue SET status = :status, attempts = attempts + :attemptDelta, sha256Hash = COALESCE(:hash, sha256Hash) WHERE contentUri = :uri")
+    suspend fun updateStatus(uri: String, status: String, attemptDelta: Int = 0, hash: String? = null)
+
+    @Query("DELETE FROM media_scan_queue WHERE status = 'DONE'")
+    suspend fun clearCompleted()
+
+    @Query("DELETE FROM media_scan_queue")
+    suspend fun clearAll()
+
+    @Query("SELECT COUNT(*) FROM media_scan_queue WHERE status IN ('QUEUED', 'IN_PROGRESS')")
+    fun observePendingCount(): Flow<Int>
+}
+

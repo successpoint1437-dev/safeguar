@@ -49,3 +49,48 @@ data class CallerRiskEntity(
     val lastReason: String,
     val updatedAtMillis: Long
 )
+
+@Entity(
+    tableName = "media_findings",
+    indices = [androidx.room.Index(value = ["sha256Hash"], unique = true)]
+)
+data class MediaFindingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sha256Hash: String,
+    val contentUri: String,
+    val fileName: String,
+    val mimeType: String,
+    val sourceType: String,
+    val isScreenshot: Boolean,
+    val classification: String,
+    val category: String,
+    val riskScore: Double,
+    val encryptedExtractedText: String,
+    val redactedPreview: String,
+    val detectedUrlsJoined: String,
+    val detectedPhoneNumbersJoined: String,
+    val detectedUpiIdsJoined: String,
+    val qrSummariesJoined: String,
+    val indicatorsJoined: String,
+    val explanation: String,
+    val recommendedAction: String,
+    val reviewStatus: String,
+    val sizeBytes: Long,
+    val scannedAtMillis: Long,
+    val scanHistoryId: Long = 0L,
+    val apkSummary: String? = null
+)
+
+@Entity(tableName = "media_scan_queue")
+data class MediaScanQueueEntity(
+    @PrimaryKey val contentUri: String,
+    val fileName: String,
+    val mimeType: String,
+    val sourceType: String,
+    val isScreenshot: Boolean,
+    val sha256Hash: String? = null,
+    val status: String, // QUEUED, IN_PROGRESS, DONE, FAILED
+    val enqueuedAtMillis: Long,
+    val attempts: Int = 0
+)
+
