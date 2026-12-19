@@ -2,11 +2,14 @@ name: Build & Publish shieldguar1.apk
 
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-apk:
@@ -22,18 +25,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: ''
-
-      - name: Accept Android SDK licenses and install required build tools
+      - name: Configure pre-installed Android SDK
         run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          echo "Using Android SDK at: $SDK_ROOT"
-          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-          sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || \
-            sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;36.0.0" "platforms;android-36" || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER=$(command -v sdkmanager || true)
+          fi
+          echo "SDK_ROOT=$SDK_ROOT"
+          echo "SDKMANAGER=${SDKMANAGER:-missing}"
+          if [ -n "$SDKMANAGER" ]; then
+            echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || \
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;36.0.0" "platforms;android-36"
+          else
+            echo "::warning::sdkmanager not found; relying on pre-installed SDK and Gradle auto-download."
+          fi
 
       - name: Ensure debug.keystore is present
         run: |
@@ -55,13 +65,13 @@ jobs:
             echo "Generated fresh debug.keystore."
           fi
 
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: wrapper
-
-      - name: Make gradlew executable
-        run: chmod +x gradlew
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
@@ -88,7 +98,7 @@ jobs:
           tag_name: latest
           name: ShieldGuard Latest APK (shieldguar1.apk)
           body: |
-            Automatically built and verified `shieldguar1.apk` from the latest commit (`${{ github.sha }}`).
+            Automatically built and verified `shieldguar1.apk` from commit `${{ github.sha }}`.
             Download `shieldguar1.apk` below to install on Android 7.0+ (API 24+).
           files: shieldguar1.apk
           make_latest: "true"
