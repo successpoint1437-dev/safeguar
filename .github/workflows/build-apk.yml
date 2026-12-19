@@ -1,4 +1,4 @@
-name: Build & Publish shieldguar1.apk
+name: Build & Publish safeguard.apk
 
 on:
   push:
@@ -40,6 +40,7 @@ jobs:
             echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" "platforms;android-37.0" || \
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;37.0.0" "platforms;android-37" || \
               "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "build-tools;36.0.0" "platforms;android-36"
           else
             echo "::warning::sdkmanager not found; relying on pre-installed SDK and Gradle auto-download."
@@ -76,14 +77,24 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Copy & verify shieldguar1.apk
+      - name: Copy & verify safeguard.apk and shieldguar1.apk
         run: |
+          cp app/build/outputs/apk/debug/app-debug.apk safeguard.apk
           cp app/build/outputs/apk/debug/app-debug.apk shieldguar1.apk
-          ls -lh shieldguar1.apk
-          unzip -t shieldguar1.apk | tail -n 5
+          ls -lh safeguard.apk shieldguar1.apk
+          unzip -t safeguard.apk | tail -n 5
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$BT/apksigner" verify --verbose shieldguar1.apk
-          sha256sum shieldguar1.apk
+          "$BT/apksigner" verify --verbose safeguard.apk
+          SHA=$(sha256sum safeguard.apk | awk '{print $1}')
+          echo "SAFEGUARD_SHA256=$SHA" >> "$GITHUB_ENV"
+          echo "safeguard.apk SHA-256: $SHA"
+
+      - name: Upload safeguard.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: safeguard-apk
+          path: safeguard.apk
+          retention-days: 30
 
       - name: Upload shieldguar1.apk artifact
         uses: actions/upload-artifact@v4
@@ -92,15 +103,33 @@ jobs:
           path: shieldguar1.apk
           retention-days: 30
 
-      - name: Publish latest shieldguar1.apk GitHub Release
+      - name: Publish latest safeguard.apk GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: ShieldGuard Latest APK (shieldguar1.apk)
+          name: ShieldGuard Latest APK (safeguard.apk)
           body: |
-            Automatically built and verified `shieldguar1.apk` from commit `${{ github.sha }}`.
-            Download `shieldguar1.apk` below to install on Android 7.0+ (API 24+).
-          files: shieldguar1.apk
+            ## Download ShieldGuard for Android (API 24+ / Android 7.0+)
+
+            - **[Download safeguard.apk](https://github.com/${{ github.repository }}/releases/latest/download/safeguard.apk)**
+            - **[Download shieldguar1.apk](https://github.com/${{ github.repository }}/releases/latest/download/shieldguar1.apk)** (identical mirror)
+
+            **Commit:** `${{ github.sha }}`
+            **SHA-256:** `${{ env.SAFEGUARD_SHA256 }}`
+          files: |
+            safeguard.apk
+            shieldguar1.apk
           make_latest: "true"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Add direct download links to workflow summary
+        run: |
+          {
+            echo "## ShieldGuard APK Ready"
+            echo ""
+            echo "- **[Download safeguard.apk](https://github.com/${{ github.repository }}/releases/latest/download/safeguard.apk)**"
+            echo "- **[Download shieldguar1.apk](https://github.com/${{ github.repository }}/releases/latest/download/shieldguar1.apk)**"
+            echo "- SHA-256: \`${{ env.SAFEGUARD_SHA256 }}\`"
+            echo "- Direct release page: https://github.com/${{ github.repository }}/releases/latest"
+          } >> "$GITHUB_STEP_SUMMARY"
