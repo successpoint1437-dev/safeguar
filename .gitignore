@@ -19,5 +19,4 @@ debug.keystore
 .android-preview/
 *-debug.log
 *.apk
-!shieldguar1.apk
 
