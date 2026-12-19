@@ -7,7 +7,8 @@ enum class DetectionModule(val displayName: String) {
     CALL_SCREEN("Call Screening"),
     CALL_TRANSCRIPT("Transcript AI"),
     MEDIA_SECURITY("Media Security"),
-    GALLERY_SECURITY("Gallery Security")
+    GALLERY_SECURITY("Gallery Security"),
+    IMAGE_THREAT("Image Threat Scanner")
 }
 
 enum class RiskCategory(val label: String, val severityRank: Int) {

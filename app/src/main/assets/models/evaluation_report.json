@@ -305,6 +305,52 @@
           }
         }
       }
+    },
+    "image_threat": {
+      "dataset_records_deduplicated": 840,
+      "splits": {
+        "train": 588,
+        "val": 126,
+        "test": 126
+      },
+      "class_balance": {
+        "positive": 420,
+        "negative": 420
+      },
+      "feature_count": 12,
+      "primary_algorithm": "12-Feature Structural/Stego L2 Logistic Regression",
+      "dataset_source": "Reproducible ShieldGuard malware-free binary corpus (PNG/JPEG/GIF synthetic baselines + controlled LSB, payload-append, metadata, corruption, spoofed-extension, and harmless EICAR perturbations)",
+      "validation_metrics": {
+        "samples": 126,
+        "accuracy": 0.881,
+        "precision": 0.9615,
+        "recall": 0.7937,
+        "f1_score": 0.8696,
+        "false_positive_rate": 0.0317,
+        "false_negative_rate": 0.2063,
+        "confusion_matrix": {
+          "tp": 50,
+          "fp": 2,
+          "tn": 61,
+          "fn": 13
+        }
+      },
+      "test_metrics": {
+        "samples": 126,
+        "accuracy": 0.9206,
+        "precision": 1.0,
+        "recall": 0.8413,
+        "f1_score": 0.9138,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.1587,
+        "confusion_matrix": {
+          "tp": 53,
+          "fp": 0,
+          "tn": 63,
+          "fn": 10
+        }
+      }
     }
-  }
+  },
+  "updated_at_utc": "2026-12-19T10:02:29.858957+00:00"
 }

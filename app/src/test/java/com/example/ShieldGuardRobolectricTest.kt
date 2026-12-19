@@ -36,7 +36,7 @@ class ShieldGuardRobolectricTest {
         val mlEngine = OnDeviceMlEngine.fromAssets(context)
         val engine = ProtectionEngine(mlEngine)
 
-        assertEquals(4, mlEngine.evaluationSnapshots.size)
+        assertEquals(5, mlEngine.evaluationSnapshots.size)
 
         val scamSms = engine.assessSms(
             sender = "+18005550192",
@@ -115,5 +115,6 @@ class ShieldGuardRobolectricTest {
         composeRule.onNodeWithTag("tile_url").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("tile_email").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("tile_call").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("tile_image_threat_scanner").performScrollTo().assertIsDisplayed()
     }
 }

@@ -1,0 +1,41 @@
+{
+  "modelName": "image_threat_stego_logreg",
+  "modelVersion": "img-lr-v1.0",
+  "algorithm": "12-Feature Structural/Stego L2 Logistic Regression",
+  "datasetSource": "Reproducible ShieldGuard malware-free binary corpus (PNG/JPEG/GIF synthetic baselines + controlled LSB, payload-append, metadata, corruption, spoofed-extension, and harmless EICAR perturbations)",
+  "datasetSize": 840,
+  "featureNames": [
+    "mime_ext_mismatch",
+    "double_or_suspicious_ext",
+    "structure_invalid",
+    "trailing_byte_ratio",
+    "trailing_bytes_large",
+    "global_entropy_norm",
+    "tail_entropy_norm",
+    "lsb_chi_square_score",
+    "metadata_anomaly_score",
+    "embedded_payload_count_norm",
+    "known_signature_hit",
+    "oversized_header_or_comment"
+  ],
+  "weights": [
+    1.134249,
+    0.44711,
+    2.285963,
+    -4.1e-05,
+    2.681918,
+    -0.45,
+    1.844981,
+    -1.069579,
+    2.265219,
+    0.95295,
+    0.680614,
+    0.706132
+  ],
+  "bias": -1.197572,
+  "uncertaintyBand": [
+    0.35,
+    0.58
+  ],
+  "notes": "Evaluated on held-out synthetic-plus-perturbed split only. Uncertain predictions without deterministic indicators are surfaced as INCONCLUSIVE/UNVERIFIED rather than LOW RISK."
+}

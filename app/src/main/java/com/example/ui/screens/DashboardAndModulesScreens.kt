@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.GppBad
 import androidx.compose.material.icons.filled.GppGood
+import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PermMedia
@@ -62,6 +63,7 @@ import com.example.R
 import com.example.domain.model.AssessmentResult
 import com.example.domain.model.ProtectionAction
 import com.example.domain.model.RiskCategory
+import com.example.ui.ImageThreatUiState
 import com.example.ui.ShieldGuardUiState
 import com.example.ui.components.AssessmentSummaryCard
 import com.example.ui.components.ShieldTopBar
@@ -77,6 +79,7 @@ import com.example.ui.theme.RiskUncertain
 @Composable
 fun HomeDashboardScreen(
     uiState: ShieldGuardUiState,
+    imageThreatState: ImageThreatUiState = ImageThreatUiState(),
     onNavigate: (String) -> Unit,
     onSelectResult: (AssessmentResult) -> Unit
 ) {
@@ -308,6 +311,14 @@ fun HomeDashboardScreen(
                             onClick = { onNavigate(Routes.GALLERY_SECURITY) }
                         )
                     }
+                    // Module 5: AI-Powered Real-Time Image Threat Detection & Steganography Scanner
+                    ImageThreatDashboardCard(
+                        autoEnabled = imageThreatState.autoScanEnabled,
+                        scannedCount = imageThreatState.scannedCount,
+                        threatsDetected = imageThreatState.threatsDetectedCount,
+                        onOpenScanner = { onNavigate(Routes.IMAGE_THREAT_SCANNER) },
+                        onOpenPermissions = { onNavigate(Routes.PERMISSION_MANAGEMENT) }
+                    )
                 }
             }
 
@@ -433,6 +444,111 @@ private fun ModuleQuickTile(
 }
 
 @Composable
+private fun ImageThreatDashboardCard(
+    autoEnabled: Boolean,
+    scannedCount: Int,
+    threatsDetected: Int,
+    onOpenScanner: () -> Unit,
+    onOpenPermissions: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenScanner)
+            .testTag("tile_image_threat_scanner"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.2.dp, CyanAccent.copy(alpha = 0.5f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyanAccent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.ImageSearch, contentDescription = "Image Threat Scanner", tint = CyanAccent)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("Image Threat Scanner", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Module 5 • Steganography, Payloads & ML",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = (if (autoEnabled) RiskSafe else CyanAccent).copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = if (autoEnabled) "AUTO ON" else "MANUAL",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (autoEnabled) RiskSafe else CyanAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text("$scannedCount", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Images Scanned", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Surface(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(
+                            "$threatsDetected",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (threatsDetected > 0) RiskHigh else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text("Threats Detected", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                androidx.compose.material3.Button(
+                    onClick = onOpenScanner,
+                    modifier = Modifier.weight(1f).testTag("dash_manual_deep_scan_btn")
+                ) {
+                    Text("Manual Deep Scan")
+                }
+                androidx.compose.material3.OutlinedButton(onClick = onOpenPermissions) {
+                    Text("Permissions")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ModulesHubScreen(
     uiState: ShieldGuardUiState,
     onNavigate: (String) -> Unit
@@ -509,9 +625,18 @@ fun ModulesHubScreen(
             }
             item {
                 ModuleDirectoryCard(
+                    icon = Icons.Filled.ImageSearch,
+                    title = "Image Threat Scanner (Module 5)",
+                    desc = "8-stage steganography indicator detection, magic-byte validation, embedded payload scan, harmless signature check, and ML classification.",
+                    badge = "Module 5",
+                    onClick = { onNavigate(Routes.IMAGE_THREAT_SCANNER) }
+                )
+            }
+            item {
+                ModuleDirectoryCard(
                     icon = Icons.Filled.Block,
                     title = "Quarantined & Blocked Items",
-                    desc = "Review isolated SMS messages and blocked numbers, restore false positives, or delete.",
+                    desc = "Review isolated SMS messages, risky image reports, and blocked numbers; restore false positives or delete.",
                     badge = "${uiState.quarantined.size} items",
                     onClick = { onNavigate(Routes.QUARANTINE) }
                 )
@@ -521,7 +646,7 @@ fun ModulesHubScreen(
                     icon = Icons.Filled.Analytics,
                     title = "ML Evaluation & Statistics",
                     desc = "Inspect real test-set accuracy, precision, recall, F1-score, and confusion matrices.",
-                    badge = "4 Models",
+                    badge = "5 Models",
                     onClick = { onNavigate(Routes.SECURITY_STATISTICS) }
                 )
             }

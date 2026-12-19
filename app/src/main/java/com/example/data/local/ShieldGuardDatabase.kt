@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SmsMessageEntity::class,
         CallerRiskEntity::class,
         MediaFindingEntity::class,
-        MediaScanQueueEntity::class
+        MediaScanQueueEntity::class,
+        ImageThreatReportEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ShieldGuardDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class ShieldGuardDatabase : RoomDatabase() {
     abstract fun callerRiskDao(): CallerRiskDao
     abstract fun mediaFindingDao(): MediaFindingDao
     abstract fun mediaScanQueueDao(): MediaScanQueueDao
+    abstract fun imageThreatReportDao(): ImageThreatReportDao
 
     companion object {
         @Volatile
@@ -82,6 +84,50 @@ abstract class ShieldGuardDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `image_threat_reports` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sha256Hash` TEXT NOT NULL,
+                        `contentUri` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `declaredMime` TEXT NOT NULL,
+                        `detectedMagicMime` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `sourceMode` TEXT NOT NULL,
+                        `riskLevel` TEXT NOT NULL,
+                        `calibratedScore` REAL NOT NULL,
+                        `mlProbability` REAL NOT NULL,
+                        `modelVersion` TEXT NOT NULL,
+                        `modelAlgorithm` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `recommendationsJoined` TEXT NOT NULL,
+                        `findingsJson` TEXT NOT NULL,
+                        `globalEntropyBits` REAL NOT NULL,
+                        `tailEntropyBits` REAL NOT NULL,
+                        `trailingBytes` INTEGER NOT NULL,
+                        `trailingRatio` REAL NOT NULL,
+                        `lsbChiSquareScore` REAL NOT NULL,
+                        `lsbOneRatio` REAL NOT NULL,
+                        `metadataAnomalyScore` REAL NOT NULL,
+                        `embeddedPayloadHits` INTEGER NOT NULL,
+                        `signatureMatch` INTEGER NOT NULL,
+                        `isQuarantined` INTEGER NOT NULL,
+                        `warningAcknowledged` INTEGER NOT NULL,
+                        `quarantineReason` TEXT,
+                        `scannedAtMillis` INTEGER NOT NULL,
+                        `scanHistoryId` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_image_threat_reports_sha256Hash` ON `image_threat_reports` (`sha256Hash`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): ShieldGuardDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -89,7 +135,7 @@ abstract class ShieldGuardDatabase : RoomDatabase() {
                     ShieldGuardDatabase::class.java,
                     "shieldguard_db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

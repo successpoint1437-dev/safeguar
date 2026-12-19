@@ -126,3 +126,41 @@ interface MediaScanQueueDao {
     fun observePendingCount(): Flow<Int>
 }
 
+@Dao
+interface ImageThreatReportDao {
+    @Query("SELECT * FROM image_threat_reports ORDER BY scannedAtMillis DESC")
+    fun observeAll(): Flow<List<ImageThreatReportEntity>>
+
+    @Query("SELECT * FROM image_threat_reports WHERE isQuarantined = 1 ORDER BY scannedAtMillis DESC")
+    fun observeQuarantined(): Flow<List<ImageThreatReportEntity>>
+
+    @Query("SELECT * FROM image_threat_reports WHERE sha256Hash = :hash LIMIT 1")
+    suspend fun findByHash(hash: String): ImageThreatReportEntity?
+
+    @Query("SELECT * FROM image_threat_reports WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ImageThreatReportEntity?
+
+    @Query("SELECT * FROM image_threat_reports WHERE scanHistoryId = :scanHistoryId LIMIT 1")
+    suspend fun findByScanHistoryId(scanHistoryId: Long): ImageThreatReportEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ImageThreatReportEntity): Long
+
+    @Query("UPDATE image_threat_reports SET isQuarantined = :quarantined, quarantineReason = :reason WHERE id = :id")
+    suspend fun setQuarantined(id: Long, quarantined: Boolean, reason: String?)
+
+    @Query("UPDATE image_threat_reports SET isQuarantined = 0, quarantineReason = NULL WHERE scanHistoryId = :scanHistoryId")
+    suspend fun restoreByScanHistoryId(scanHistoryId: Long)
+
+    @Query("UPDATE image_threat_reports SET warningAcknowledged = 1 WHERE id = :id")
+    suspend fun acknowledgeWarning(id: Long)
+
+    @Query("DELETE FROM image_threat_reports WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM image_threat_reports WHERE scanHistoryId = :scanHistoryId")
+    suspend fun deleteByScanHistoryId(scanHistoryId: Long)
+
+    @Query("DELETE FROM image_threat_reports")
+    suspend fun clearAll()
+}

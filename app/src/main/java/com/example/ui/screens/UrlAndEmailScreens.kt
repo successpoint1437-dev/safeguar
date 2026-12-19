@@ -57,11 +57,18 @@ import com.example.BuildConfig
 import com.example.domain.model.AssessmentResult
 import com.example.domain.model.GmailMessageSummary
 import com.example.domain.model.RiskCategory
+import com.example.imagethreat.ImageRiskLevel
 import com.example.ml.UrlFeatureExtractor
+import com.example.ui.PreDownloadScanDialogState
 import com.example.ui.ShieldGuardUiState
 import com.example.ui.components.RiskBadge
 import com.example.ui.components.ShieldTopBar
 import com.example.ui.theme.RiskConfirmed
+import com.example.ui.theme.RiskHigh
+import com.example.ui.theme.RiskSafe
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.security.MessageDigest
@@ -74,7 +81,12 @@ fun UrlProtectionScreen(
     onAnalyzeUrl: (String, (AssessmentResult) -> Unit) -> Unit,
     evaluateUrlSync: suspend (String) -> AssessmentResult,
     onOpenResult: (Long) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    preDownloadState: PreDownloadScanDialogState? = null,
+    onInterceptDownload: (url: String, contentDisposition: String?, mimeType: String?) -> Unit = { _, _, _ -> },
+    onDiscardPreDownload: () -> Unit = {},
+    onQuarantinePreDownload: () -> Unit = {},
+    onSavePreDownload: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     var urlInput by remember(initialSharedUrl) { mutableStateOf(initialSharedUrl.orEmpty()) }
@@ -84,6 +96,79 @@ fun UrlProtectionScreen(
 
     val previewFeatures = remember(urlInput) {
         if (urlInput.isBlank()) null else UrlFeatureExtractor.extract(urlInput)
+    }
+
+    preDownloadState?.let { dlg ->
+        AlertDialog(
+            onDismissRequest = { if (!dlg.isDownloadingAndScanning) onDiscardPreDownload() },
+            title = {
+                Text(
+                    when {
+                        dlg.isDownloadingAndScanning -> "Pre-Download Security Scan"
+                        dlg.errorMessage != null -> "Download Scan Failed"
+                        dlg.report != null -> "${dlg.report.riskLevel.label}: ${dlg.report.fileName}"
+                        else -> "Download Inspection"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when {
+                        dlg.isDownloadingAndScanning -> {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                                Text(dlg.progressText.ifBlank { "Scanning file before saving to device…" })
+                            }
+                            Text(
+                                "Mode: Pre-Download Scan (ShieldGuard Secure Browser). Nothing is written to public storage yet.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        dlg.errorMessage != null -> {
+                            Text(dlg.errorMessage, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        dlg.report != null -> {
+                            val r = dlg.report
+                            ImageRiskBadge(r.riskLevel)
+                            Text(r.summary, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Detected type: ${r.detectedMagicMime} • Trailing: ${r.metrics.trailingBytes} B • Payloads: ${r.metrics.embeddedPayloadHits}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                when {
+                    dlg.isDownloadingAndScanning -> {}
+                    dlg.report != null && dlg.report.riskLevel == ImageRiskLevel.LOW_RISK -> {
+                        Button(onClick = onSavePreDownload) { Text("Save to Downloads") }
+                    }
+                    dlg.report != null -> {
+                        Button(
+                            onClick = onQuarantinePreDownload,
+                            colors = ButtonDefaults.buttonColors(containerColor = RiskConfirmed)
+                        ) { Text("Block & Quarantine") }
+                    }
+                    else -> {
+                        Button(onClick = onDiscardPreDownload) { Text("Close") }
+                    }
+                }
+            },
+            dismissButton = {
+                if (!dlg.isDownloadingAndScanning && dlg.report != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (dlg.report.riskLevel != ImageRiskLevel.LOW_RISK) {
+                            TextButton(onClick = onSavePreDownload) { Text("Save Anyway") }
+                        }
+                        TextButton(onClick = onDiscardPreDownload) { Text("Discard") }
+                    }
+                }
+            }
+        )
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -184,6 +269,9 @@ fun UrlProtectionScreen(
                                         false
                                     }
                                 }
+                            }
+                            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                                onInterceptDownload(url, contentDisposition, mimeType)
                             }
                             loadUrl(activeBrowserUrl!!)
                         }

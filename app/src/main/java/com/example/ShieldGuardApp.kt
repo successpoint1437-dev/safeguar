@@ -13,6 +13,9 @@ import com.example.data.local.ShieldGuardDatabase
 import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.ShieldGuardRepository
 import com.example.engine.ProtectionEngine
+import com.example.imagethreat.ImageThreatAnalysisEngine
+import com.example.imagethreat.ImageThreatMlModel
+import com.example.imagethreat.ImageThreatRepository
 import com.example.media.UniversalMediaSecurityEngine
 import com.example.ml.OnDeviceMlEngine
 import com.example.services.NotificationHelper
@@ -41,7 +44,8 @@ class ShieldGuardApp : Application(), Configuration.Provider {
             smsMessageDao = database.smsMessageDao(),
             callerRiskDao = database.callerRiskDao(),
             preferences = preferences,
-            cloudSync = cloudSyncRepository
+            cloudSync = cloudSyncRepository,
+            imageThreatReportDao = database.imageThreatReportDao()
         )
     }
     val mediaSecurityEngine: UniversalMediaSecurityEngine by lazy {
@@ -53,6 +57,17 @@ class ShieldGuardApp : Application(), Configuration.Provider {
             mediaScanQueueDao = database.mediaScanQueueDao(),
             scanHistoryDao = database.scanHistoryDao(),
             preferences = preferences
+        )
+    }
+    val imageThreatEngine: ImageThreatAnalysisEngine by lazy {
+        ImageThreatAnalysisEngine(ImageThreatMlModel.fromAssets(this))
+    }
+    val imageThreatRepository: ImageThreatRepository by lazy {
+        ImageThreatRepository(
+            context = this,
+            engine = imageThreatEngine,
+            reportDao = database.imageThreatReportDao(),
+            scanHistoryDao = database.scanHistoryDao()
         )
     }
 

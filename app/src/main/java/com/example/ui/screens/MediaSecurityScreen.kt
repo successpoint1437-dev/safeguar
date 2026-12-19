@@ -82,6 +82,7 @@ fun MediaSecurityScreen(
     onConsumeSharedUris: () -> Unit = {},
     onOpenGalleryScanner: () -> Unit,
     onInspectUrlInBrowser: (String) -> Unit,
+    onOpenImageThreatScan: ((Uri?) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -271,6 +272,22 @@ fun MediaSecurityScreen(
                                 Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Gallery Scan")
+                            }
+                        }
+
+                        if (onOpenImageThreatScan != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    val candidateUri = selectedResult?.contentUri
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    onOpenImageThreatScan(candidateUri)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("media_open_stego_btn")
+                            ) {
+                                Text("Run Module 5 Steganography & Payload Scan")
                             }
                         }
 

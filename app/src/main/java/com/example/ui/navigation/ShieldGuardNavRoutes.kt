@@ -20,6 +20,7 @@ object Routes {
     const val ABOUT = "about"
     const val MEDIA_SECURITY = "media_security"
     const val GALLERY_SECURITY = "gallery_security"
+    const val IMAGE_THREAT_SCANNER = "image_threat_scanner"
 
     fun detectionResult(scanId: Long) = "detection_result/$scanId"
 }

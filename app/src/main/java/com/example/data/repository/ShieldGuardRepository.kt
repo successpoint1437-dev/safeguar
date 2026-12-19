@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.util.Base64
 import com.example.data.local.CallerRiskDao
 import com.example.data.local.CallerRiskEntity
+import com.example.data.local.ImageThreatReportDao
 import com.example.data.local.ProtectionPreferences
 import com.example.data.local.ScanHistoryDao
 import com.example.data.local.ScanHistoryEntity
@@ -38,7 +39,8 @@ class ShieldGuardRepository(
     private val smsMessageDao: SmsMessageDao,
     private val callerRiskDao: CallerRiskDao,
     private val preferences: ProtectionPreferences,
-    private val cloudSync: CloudSyncRepository? = null
+    private val cloudSync: CloudSyncRepository? = null,
+    private val imageThreatReportDao: ImageThreatReportDao? = null
 ) {
     private val _cloudSyncError = MutableStateFlow<String?>(null)
     val cloudSyncError: StateFlow<String?> = _cloudSyncError.asStateFlow()
@@ -195,12 +197,14 @@ class ShieldGuardRepository(
             feedback = "Marked legitimate by user"
         )
         smsMessageDao.restoreByScanId(id)
+        imageThreatReportDao?.restoreByScanHistoryId(id)
         syncIfSignedIn { restoreQuarantinedScan(id) }
     }
 
     suspend fun deleteHistoryItem(id: Long) {
         scanHistoryDao.deleteById(id)
         smsMessageDao.deleteByScanId(id)
+        imageThreatReportDao?.deleteByScanHistoryId(id)
         syncIfSignedIn { deleteScanRecord(id) }
     }
 
@@ -209,6 +213,7 @@ class ShieldGuardRepository(
     suspend fun clearAllHistory() {
         scanHistoryDao.clearAll()
         smsMessageDao.clearAll()
+        imageThreatReportDao?.clearAll()
         syncIfSignedIn { clearAllUserScans() }
     }
 

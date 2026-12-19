@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.SensitivityMode
+import com.example.imagethreat.ImageThreatMonitorWorker
 import com.example.ui.ShieldGuardUiState
 import com.example.ui.components.ShieldTopBar
 import com.example.ui.navigation.Routes
@@ -214,12 +216,16 @@ fun PermissionManagementScreen(onBack: () -> Unit) {
     }
     var smsRole by remember { mutableStateOf(isRoleHeld(context, RoleManager.ROLE_SMS)) }
     var callRole by remember { mutableStateOf(isRoleHeld(context, RoleManager.ROLE_CALL_SCREENING)) }
+    var mediaPerm by remember { mutableStateOf(ImageThreatMonitorWorker.hasAnyMediaReadPermission(context)) }
 
     val smsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         smsPerm = hasPermission(context, Manifest.permission.RECEIVE_SMS)
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         notifPerm = it
+    }
+    val mediaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        mediaPerm = ImageThreatMonitorWorker.hasAnyMediaReadPermission(context)
     }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         smsRole = isRoleHeld(context, RoleManager.ROLE_SMS)
@@ -288,6 +294,39 @@ fun PermissionManagementScreen(onBack: () -> Unit) {
                 )
             }
             item {
+                val hasFullImages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES)
+                } else {
+                    hasPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+                }
+                val label = when {
+                    hasFullImages -> "Full Access Granted"
+                    mediaPerm -> "Partial Access (Selected Photos)"
+                    else -> "Request Photo Access"
+                }
+                PermissionExplainCard(
+                    icon = Icons.Filled.PhotoLibrary,
+                    title = "Media & Photos (Post-Download Scanning)",
+                    explanation = "Optional for background MediaStore image threat monitoring. Manual Deep Scan via Photo Picker/SAF requires ZERO permissions. Supports Android 14+ selected-photos access.",
+                    isGranted = mediaPerm,
+                    actionLabel = label,
+                    testTag = "manage_media_btn",
+                    onAction = {
+                        val perms = when {
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+                                Manifest.permission.READ_MEDIA_IMAGES,
+                                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                            )
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+                                Manifest.permission.READ_MEDIA_IMAGES
+                            )
+                            else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                        }
+                        mediaLauncher.launch(perms)
+                    }
+                )
+            }
+            item {
                 OutlinedButton(
                     onClick = {
                         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -330,6 +369,7 @@ fun AboutScreen(uiState: ShieldGuardUiState, onBack: () -> Unit) {
                         Text("3. Email Scam: TF-IDF + Multinomial Naive Bayes (email-nb-v1.0)", style = MaterialTheme.typography.labelMedium)
                         Text("4. Call Transcript: TF-IDF + L2 Logistic Regression (transcript-lr-v1.0)", style = MaterialTheme.typography.labelMedium)
                         Text("5. Call Screening: CallScreeningService + STIR/SHAKEN + Local Reputation", style = MaterialTheme.typography.labelMedium)
+                        Text("6. Image Threat & Steganography (Module 5): 12-Feature Structural/Stego L2 LogReg (img-lr-v1.0) + 8-stage isolated inspection", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -340,7 +380,8 @@ fun AboutScreen(uiState: ShieldGuardUiState, onBack: () -> Unit) {
                         Text("• Ordinary SMS broadcast receivers cannot delete inbox messages; full quarantine requires the Default SMS Role.", style = MaterialTheme.typography.bodyMedium)
                         Text("• CallScreeningService inspects caller metadata and STIR/SHAKEN status; it never accesses live call audio.", style = MaterialTheme.typography.bodyMedium)
                         Text("• Email analysis uses official Gmail OAuth (gmail.readonly) or user-pasted text—never Accessibility scraping.", style = MaterialTheme.typography.bodyMedium)
-                        Text("• No ML model guarantees 100% detection; always treat sensitive OTP/wire requests with caution.", style = MaterialTheme.typography.bodyMedium)
+                        Text("• Pre-download image scanning runs inside ShieldGuard's own Secure In-App Browser. Third-party app downloads (Chrome, WhatsApp, Telegram) cannot be intercepted before save; use Share Intent, SAF, or post-download MediaStore scanning.", style = MaterialTheme.typography.bodyMedium)
+                        Text("• No ML model or automated scanner guarantees 100% detection; inconclusive scans are marked unverified rather than safe.", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

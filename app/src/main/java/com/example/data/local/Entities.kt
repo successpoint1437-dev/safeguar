@@ -94,3 +94,39 @@ data class MediaScanQueueEntity(
     val attempts: Int = 0
 )
 
+@Entity(
+    tableName = "image_threat_reports",
+    indices = [androidx.room.Index(value = ["sha256Hash"], unique = true)]
+)
+data class ImageThreatReportEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sha256Hash: String,
+    val contentUri: String,
+    val fileName: String,
+    val declaredMime: String,
+    val detectedMagicMime: String,
+    val sizeBytes: Long,
+    val sourceMode: String,
+    val riskLevel: String,
+    val calibratedScore: Double,
+    val mlProbability: Double,
+    val modelVersion: String,
+    val modelAlgorithm: String,
+    val summary: String,
+    val recommendationsJoined: String,
+    val findingsJson: String,
+    val globalEntropyBits: Double,
+    val tailEntropyBits: Double,
+    val trailingBytes: Int,
+    val trailingRatio: Double,
+    val lsbChiSquareScore: Double,
+    val lsbOneRatio: Double,
+    val metadataAnomalyScore: Double,
+    val embeddedPayloadHits: Int,
+    val signatureMatch: Boolean,
+    val isQuarantined: Boolean = false,
+    val warningAcknowledged: Boolean = false,
+    val quarantineReason: String? = null,
+    val scannedAtMillis: Long,
+    val scanHistoryId: Long = 0L
+)

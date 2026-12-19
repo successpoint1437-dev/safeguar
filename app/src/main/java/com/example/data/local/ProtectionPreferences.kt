@@ -35,7 +35,8 @@ data class UserProtectionSettings(
     val gmailOAuthCodeVerifier: String = "",
     val autoMediaScanEnabled: Boolean = false,
     val externalAiMediaConsent: Boolean = false,
-    val lastGalleryScanMillis: Long = 0L
+    val lastGalleryScanMillis: Long = 0L,
+    val autoImageThreatScanEnabled: Boolean = false
 )
 
 class ProtectionPreferences(private val context: Context) {
@@ -58,6 +59,7 @@ class ProtectionPreferences(private val context: Context) {
         val AUTO_MEDIA_SCAN = booleanPreferencesKey("auto_media_scan_enabled")
         val EXTERNAL_AI_MEDIA_CONSENT = booleanPreferencesKey("external_ai_media_consent")
         val LAST_GALLERY_SCAN = longPreferencesKey("last_gallery_scan_millis")
+        val AUTO_IMAGE_THREAT_SCAN = booleanPreferencesKey("auto_image_threat_scan_enabled")
     }
 
     private val defaultBackendUrl =
@@ -85,7 +87,8 @@ class ProtectionPreferences(private val context: Context) {
             gmailOAuthCodeVerifier = prefs[Keys.GMAIL_VERIFIER] ?: "",
             autoMediaScanEnabled = prefs[Keys.AUTO_MEDIA_SCAN] ?: false,
             externalAiMediaConsent = prefs[Keys.EXTERNAL_AI_MEDIA_CONSENT] ?: false,
-            lastGalleryScanMillis = prefs[Keys.LAST_GALLERY_SCAN] ?: 0L
+            lastGalleryScanMillis = prefs[Keys.LAST_GALLERY_SCAN] ?: 0L,
+            autoImageThreatScanEnabled = prefs[Keys.AUTO_IMAGE_THREAT_SCAN] ?: false
         )
     }
 
@@ -161,5 +164,9 @@ class ProtectionPreferences(private val context: Context) {
 
     suspend fun setLastGalleryScanMillis(timestampMillis: Long) {
         context.protectionDataStore.edit { it[Keys.LAST_GALLERY_SCAN] = timestampMillis }
+    }
+
+    suspend fun setAutoImageThreatScanEnabled(enabled: Boolean) {
+        context.protectionDataStore.edit { it[Keys.AUTO_IMAGE_THREAT_SCAN] = enabled }
     }
 }

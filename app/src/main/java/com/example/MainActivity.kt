@@ -50,6 +50,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.local.UserProtectionSettings
+import com.example.ui.ImageThreatViewModel
 import com.example.ui.MediaSecurityViewModel
 import com.example.ui.ShieldGuardViewModel
 import com.example.ui.auth.AuthScreen
@@ -61,6 +62,7 @@ import com.example.ui.screens.DetectionResultScreen
 import com.example.ui.screens.EmailProtectionScreen
 import com.example.ui.screens.GallerySecurityScreen
 import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.ImageThreatScannerScreen
 import com.example.ui.screens.MediaSecurityScreen
 import com.example.ui.screens.ModulesHubScreen
 import com.example.ui.screens.OnboardingScreen
@@ -98,6 +100,7 @@ class MainActivity : ComponentActivity() {
     private var sharedMediaUrisState by mutableStateOf<List<Uri>>(emptyList())
     private var openGallerySecurityState by mutableStateOf(false)
     private var openScanIdState by mutableStateOf<Long?>(null)
+    private var openImageThreatReportIdState by mutableStateOf<Long?>(null)
     private var pendingGmailCodeState by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,10 +121,14 @@ class MainActivity : ComponentActivity() {
                     sharedMediaUris = sharedMediaUrisState,
                     openGallerySecurity = openGallerySecurityState,
                     openScanId = openScanIdState,
+                    openImageThreatReportId = openImageThreatReportIdState,
                     pendingGmailCode = pendingGmailCodeState,
                     onConsumeIntentExtras = {
                         sharedTextState = null
                         openScanIdState = null
+                    },
+                    onConsumeImageThreatReportId = {
+                        openImageThreatReportIdState = null
                     },
                     onConsumeSharedMedia = {
                         sharedMediaUrisState = emptyList()
@@ -152,6 +159,10 @@ class MainActivity : ComponentActivity() {
         val scanId = intent.getLongExtra("open_scan_id", -1L)
         if (scanId > 0L) {
             openScanIdState = scanId
+        }
+        val imgReportId = intent.getLongExtra("open_image_threat_report_id", -1L)
+        if (imgReportId > 0L) {
+            openImageThreatReportIdState = imgReportId
         }
         if (intent.getBooleanExtra("open_gallery_security", false)) {
             openGallerySecurityState = true
@@ -211,8 +222,10 @@ private fun ShieldGuardAuthGate(
     sharedMediaUris: List<Uri>,
     openGallerySecurity: Boolean,
     openScanId: Long?,
+    openImageThreatReportId: Long?,
     pendingGmailCode: String?,
     onConsumeIntentExtras: () -> Unit,
+    onConsumeImageThreatReportId: () -> Unit,
     onConsumeSharedMedia: () -> Unit,
     onConsumeGalleryFlag: () -> Unit,
     onSetManualInspectUrl: (String) -> Unit,
@@ -264,6 +277,18 @@ private fun ShieldGuardAuthGate(
                     }
                 }
             )
+            val imageThreatViewModel: ImageThreatViewModel = viewModel(
+                key = "img_threat_$uid",
+                factory = viewModelFactory {
+                    initializer {
+                        val application = checkNotNull(this[APPLICATION_KEY]) as ShieldGuardApp
+                        ImageThreatViewModel(
+                            repository = application.imageThreatRepository,
+                            preferences = application.preferences
+                        )
+                    }
+                }
+            )
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
             val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -284,6 +309,7 @@ private fun ShieldGuardAuthGate(
             ShieldGuardRoot(
                 viewModel = viewModel,
                 mediaViewModel = mediaViewModel,
+                imageThreatViewModel = imageThreatViewModel,
                 accountLabel = user.email ?: user.displayName ?: uid,
                 onSignOut = {
                     signOut(
@@ -296,7 +322,9 @@ private fun ShieldGuardAuthGate(
                 sharedMediaUris = sharedMediaUris,
                 openGallerySecurity = openGallerySecurity,
                 openScanId = openScanId,
+                openImageThreatReportId = openImageThreatReportId,
                 onConsumeIntentExtras = onConsumeIntentExtras,
+                onConsumeImageThreatReportId = onConsumeImageThreatReportId,
                 onConsumeSharedMedia = onConsumeSharedMedia,
                 onConsumeGalleryFlag = onConsumeGalleryFlag,
                 onSetManualInspectUrl = onSetManualInspectUrl
@@ -309,6 +337,7 @@ private fun ShieldGuardAuthGate(
 private fun ShieldGuardRoot(
     viewModel: ShieldGuardViewModel,
     mediaViewModel: MediaSecurityViewModel,
+    imageThreatViewModel: ImageThreatViewModel,
     accountLabel: String,
     onSignOut: () -> Unit,
     sharedText: String?,
@@ -316,18 +345,25 @@ private fun ShieldGuardRoot(
     sharedMediaUris: List<Uri>,
     openGallerySecurity: Boolean,
     openScanId: Long?,
+    openImageThreatReportId: Long?,
     onConsumeIntentExtras: () -> Unit,
+    onConsumeImageThreatReportId: () -> Unit,
     onConsumeSharedMedia: () -> Unit,
     onConsumeGalleryFlag: () -> Unit,
     onSetManualInspectUrl: (String) -> Unit
 ) {
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val imageThreatUiState by imageThreatViewModel.uiState.collectAsStateWithLifecycle()
+    val preDownloadState by imageThreatViewModel.preDownloadState.collectAsStateWithLifecycle()
     val activeResult by viewModel.activeResult.collectAsStateWithLifecycle()
     val gmailMessages by viewModel.gmailMessages.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val mediaBanner by mediaViewModel.bannerMessage.collectAsStateWithLifecycle()
+    val imageThreatBanner by imageThreatViewModel.bannerMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val appContext = LocalContext.current
+    var pendingStegoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -355,11 +391,25 @@ private fun ShieldGuardRoot(
         }
     }
 
+    LaunchedEffect(imageThreatBanner) {
+        val msg = imageThreatBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            imageThreatViewModel.clearBanner()
+        }
+    }
+
     LaunchedEffect(openScanId) {
         if (openScanId != null && openScanId > 0L) {
             viewModel.loadResultById(openScanId)
             navController.navigate(Routes.detectionResult(openScanId))
             onConsumeIntentExtras()
+        }
+    }
+
+    LaunchedEffect(openImageThreatReportId) {
+        if (openImageThreatReportId != null && openImageThreatReportId > 0L) {
+            navController.navigate(Routes.IMAGE_THREAT_SCANNER)
         }
     }
 
@@ -493,6 +543,7 @@ private fun ShieldGuardRoot(
                 composable(Routes.DASHBOARD) {
                     HomeDashboardScreen(
                         uiState = uiState,
+                        imageThreatState = imageThreatUiState,
                         onNavigate = { route -> navController.navigate(route) },
                         onSelectResult = viewModel::selectResult
                     )
@@ -524,7 +575,14 @@ private fun ShieldGuardRoot(
                         onBack = {
                             onConsumeIntentExtras()
                             navController.popBackStack()
-                        }
+                        },
+                        preDownloadState = preDownloadState,
+                        onInterceptDownload = { url, cd, mime ->
+                            imageThreatViewModel.interceptBrowserDownload(appContext, url, cd, mime)
+                        },
+                        onDiscardPreDownload = imageThreatViewModel::discardPreDownload,
+                        onQuarantinePreDownload = imageThreatViewModel::quarantinePreDownloadAndDiscardFile,
+                        onSavePreDownload = imageThreatViewModel::savePreDownloadAfterReview
                     )
                 }
 
@@ -647,6 +705,10 @@ private fun ShieldGuardRoot(
                             onSetManualInspectUrl(url)
                             navController.navigate(Routes.URL_PROTECTION)
                         },
+                        onOpenImageThreatScan = { uri ->
+                            pendingStegoUris = if (uri != null) listOf(uri) else emptyList()
+                            navController.navigate(Routes.IMAGE_THREAT_SCANNER)
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -658,6 +720,19 @@ private fun ShieldGuardRoot(
                             onSetManualInspectUrl(url)
                             navController.navigate(Routes.URL_PROTECTION)
                         },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.IMAGE_THREAT_SCANNER) {
+                    ImageThreatScannerScreen(
+                        viewModel = imageThreatViewModel,
+                        initialSharedImageUris = pendingStegoUris,
+                        openReportId = openImageThreatReportId,
+                        onConsumeSharedUris = { pendingStegoUris = emptyList() },
+                        onConsumeReportId = onConsumeImageThreatReportId,
+                        onOpenPermissions = { navController.navigate(Routes.PERMISSION_MANAGEMENT) },
+                        onOpenQuarantine = { navController.navigate(Routes.QUARANTINE) },
                         onBack = { navController.popBackStack() }
                     )
                 }
