@@ -1,15 +1,14 @@
 # ShieldGuard — AI-Powered Digital Scam Detection & Protection System
 
-[![Download safeguard.apk](https://img.shields.io/badge/Download-safeguard.apk-00B4D8?style=for-the-badge&logo=android&logoColor=white)](releases/latest/download/safeguard.apk)
+[![Download shieldguar1.apk](https://img.shields.io/badge/Download-shieldguar1.apk-00B4D8?style=for-the-badge&logo=android&logoColor=white)](releases/latest/download/shieldguar1.apk)
 [![Latest Release](https://img.shields.io/badge/GitHub-Releases-181717?style=for-the-badge&logo=github)](releases/latest)
 
-## Download APKs (`safeguard.apk` & `shieldguar1.apk`)
+## Download `shieldguar1.apk`
 
-- **Direct Download (Latest Build):** [`safeguard.apk`](releases/latest/download/safeguard.apk)
-- **Identical Mirror:** [`shieldguar1.apk`](releases/latest/download/shieldguar1.apk)
-- **SHA-256 Checksums:** [`SHA256SUMS.txt`](releases/latest/download/SHA256SUMS.txt)
+- **Direct Download (Latest Build):** [`shieldguar1.apk`](releases/latest/download/shieldguar1.apk)
+- **SHA-256 Checksum:** [`SHA256SUMS.txt`](releases/latest/download/SHA256SUMS.txt)
 - **All Releases:** [Open GitHub Releases](releases/latest)
-- **Workflow Build Artifacts:** [Open GitHub Actions](actions) → select the latest **Build & Publish safeguard.apk** run → download `safeguard-apk` or `shieldguar1-apk`.
+- **Workflow Build Artifacts:** [Open GitHub Actions](actions) → select the latest **Build & Publish shieldguar1.apk** run → download `shieldguar1-apk`.
 
 > Requires Android 7.0+ (API 24+). To allow the GitHub Action to publish Releases automatically, make sure **Settings → Actions → General → Workflow permissions → Read and write permissions** is enabled in this repository.
 

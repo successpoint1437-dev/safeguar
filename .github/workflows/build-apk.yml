@@ -1,4 +1,4 @@
-name: Build & Publish safeguard.apk
+name: Build & Publish shieldguar1.apk
 
 on:
   push:
@@ -81,16 +81,13 @@ jobs:
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Copy, verify APKs, and generate SHA-256 checksums
+      - name: Copy, verify shieldguar1.apk, and generate SHA-256 checksum
         run: |
           SOURCE_APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$SOURCE_APK" || { echo "::error::Missing built APK at $SOURCE_APK"; exit 1; }
 
-          cp -f "$SOURCE_APK" safeguard.apk
           cp -f "$SOURCE_APK" shieldguar1.apk
-          ls -lh safeguard.apk shieldguar1.apk
-
-          unzip -t safeguard.apk | tail -n 5
+          ls -lh shieldguar1.apk
           unzip -t shieldguar1.apk | tail -n 5
 
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
@@ -99,27 +96,14 @@ jobs:
             exit 1
           fi
           echo "Using apksigner: $APKSIGNER"
-          "$APKSIGNER" verify --verbose safeguard.apk
           "$APKSIGNER" verify --verbose shieldguar1.apk
 
-          sha256sum safeguard.apk shieldguar1.apk > SHA256SUMS.txt
+          sha256sum shieldguar1.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
-          SAFEGUARD_SHA=$(awk '$2 == "safeguard.apk" {print $1}' SHA256SUMS.txt)
           SHIELDGUAR1_SHA=$(awk '$2 == "shieldguar1.apk" {print $1}' SHA256SUMS.txt)
-          echo "SAFEGUARD_SHA256=$SAFEGUARD_SHA" >> "$GITHUB_ENV"
           echo "SHIELDGUAR1_SHA256=$SHIELDGUAR1_SHA" >> "$GITHUB_ENV"
-
-      - name: Upload safeguard.apk artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: safeguard-apk
-          path: |
-            safeguard.apk
-            SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 30
 
       - name: Upload shieldguar1.apk artifact
         uses: actions/upload-artifact@v4
@@ -131,23 +115,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish latest GitHub Release with both APKs
+      - name: Publish latest GitHub Release with shieldguar1.apk
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
-          name: ShieldGuard Latest APK (safeguard.apk & shieldguar1.apk)
+          name: ShieldGuard Latest APK (shieldguar1.apk)
           body: |
             ## Download ShieldGuard for Android (API 24+ / Android 7.0+)
 
-            - **[Download safeguard.apk](https://github.com/${{ github.repository }}/releases/latest/download/safeguard.apk)**
-            - **[Download shieldguar1.apk](https://github.com/${{ github.repository }}/releases/latest/download/shieldguar1.apk)** (identical mirror)
+            - **[Download shieldguar1.apk](https://github.com/${{ github.repository }}/releases/latest/download/shieldguar1.apk)**
             - **[Download SHA256SUMS.txt](https://github.com/${{ github.repository }}/releases/latest/download/SHA256SUMS.txt)**
 
             **Commit:** `${{ github.sha }}`
-            **safeguard.apk SHA-256:** `${{ env.SAFEGUARD_SHA256 }}`
             **shieldguar1.apk SHA-256:** `${{ env.SHIELDGUAR1_SHA256 }}`
           files: |
-            safeguard.apk
             shieldguar1.apk
             SHA256SUMS.txt
           fail_on_unmatched_files: true
@@ -155,15 +136,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Add direct download links to workflow summary
+      - name: Add direct download link to workflow summary
         run: |
           {
-            echo "## ShieldGuard APKs Ready"
+            echo "## ShieldGuard APK Ready"
             echo ""
-            echo "- **[Download safeguard.apk](https://github.com/${{ github.repository }}/releases/latest/download/safeguard.apk)**"
             echo "- **[Download shieldguar1.apk](https://github.com/${{ github.repository }}/releases/latest/download/shieldguar1.apk)**"
             echo "- **[Download SHA256SUMS.txt](https://github.com/${{ github.repository }}/releases/latest/download/SHA256SUMS.txt)**"
-            echo "- \`safeguard.apk\` SHA-256: \`${{ env.SAFEGUARD_SHA256 }}\`"
             echo "- \`shieldguar1.apk\` SHA-256: \`${{ env.SHIELDGUAR1_SHA256 }}\`"
             echo "- Direct release page: https://github.com/${{ github.repository }}/releases/latest"
           } >> "$GITHUB_STEP_SUMMARY"
