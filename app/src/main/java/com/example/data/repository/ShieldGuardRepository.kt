@@ -265,8 +265,8 @@ class ShieldGuardRepository(
             ?: return Result.failure(IllegalArgumentException("Use https:// (or local emulator 10.0.2.2) URL"))
         return runCatching {
             val resp = api.getHealth()
-            if (resp.isSuccessful && resp.body() != null) {
-                val b = resp.body()!!
+            val b = resp.body()
+            if (resp.isSuccessful && b != null) {
                 "Connected: ${b.status} • ${b.models_loaded} models • DB: ${b.database}"
             } else {
                 throw IllegalStateException("Server responded HTTP ${resp.code()}")

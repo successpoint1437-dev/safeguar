@@ -49,6 +49,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.core.AntiCrashGuard
+import com.example.core.FirebaseAvailability
 import com.example.data.local.UserProtectionSettings
 import com.example.ui.ImageThreatViewModel
 import com.example.ui.MediaSecurityViewModel
@@ -58,6 +60,7 @@ import com.example.ui.auth.signOut
 import com.example.ui.navigation.Routes
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.CallProtectionScreen
+import com.example.ui.screens.CrashRecoveryScreen
 import com.example.ui.screens.DetectionResultScreen
 import com.example.ui.screens.EmailProtectionScreen
 import com.example.ui.screens.GallerySecurityScreen
@@ -77,10 +80,8 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.TranscriptAnalysisScreen
 import com.example.ui.screens.UrlProtectionScreen
 import com.example.ui.theme.ShieldGuardTheme
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -102,11 +103,15 @@ class MainActivity : ComponentActivity() {
     private var openScanIdState by mutableStateOf<Long?>(null)
     private var openImageThreatReportIdState by mutableStateOf<Long?>(null)
     private var pendingGmailCodeState by mutableStateOf<String?>(null)
+    private var showCrashRecoveryState by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        handleIncomingIntent(intent)
+        runCatching { enableEdgeToEdge() }
+            .onFailure { AntiCrashGuard.recordNonFatal(this, "edge_to_edge", it) }
+        showCrashRecoveryState = intent?.getBooleanExtra(AntiCrashGuard.EXTRA_CRASH_RECOVERY, false) == true
+        runCatching { handleIncomingIntent(intent) }
+            .onFailure { AntiCrashGuard.recordNonFatal(this, "handle_incoming_intent", it) }
 
         setContent {
             val app = application as ShieldGuardApp
@@ -114,36 +119,57 @@ class MainActivity : ComponentActivity() {
                 initialValue = UserProtectionSettings()
             )
             ShieldGuardTheme(darkTheme = settings.darkThemeEnabled) {
-                ShieldGuardAuthGate(
-                    app = app,
-                    sharedText = sharedTextState,
-                    sharedIsUrl = sharedIsUrlState,
-                    sharedMediaUris = sharedMediaUrisState,
-                    openGallerySecurity = openGallerySecurityState,
-                    openScanId = openScanIdState,
-                    openImageThreatReportId = openImageThreatReportIdState,
-                    pendingGmailCode = pendingGmailCodeState,
-                    onConsumeIntentExtras = {
-                        sharedTextState = null
-                        openScanIdState = null
-                    },
-                    onConsumeImageThreatReportId = {
-                        openImageThreatReportIdState = null
-                    },
-                    onConsumeSharedMedia = {
-                        sharedMediaUrisState = emptyList()
-                    },
-                    onConsumeGalleryFlag = {
-                        openGallerySecurityState = false
-                    },
-                    onSetManualInspectUrl = { url ->
-                        sharedTextState = url
-                        sharedIsUrlState = true
-                    },
-                    onConsumeGmailCode = {
-                        pendingGmailCodeState = null
-                    }
-                )
+                if (showCrashRecoveryState) {
+                    var lastReport by remember { mutableStateOf(AntiCrashGuard.getLastCrashReport(app)) }
+                    CrashRecoveryScreen(
+                        report = lastReport,
+                        onContinueSafeMode = {
+                            showCrashRecoveryState = false
+                        },
+                        onRestartApp = {
+                            val restartIntent = Intent(this@MainActivity, MainActivity::class.java).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            }
+                            startActivity(restartIntent)
+                            finish()
+                        },
+                        onClearCrashLog = {
+                            AntiCrashGuard.clearCrashReport(app)
+                            lastReport = null
+                        }
+                    )
+                } else {
+                    ShieldGuardAuthGate(
+                        app = app,
+                        sharedText = sharedTextState,
+                        sharedIsUrl = sharedIsUrlState,
+                        sharedMediaUris = sharedMediaUrisState,
+                        openGallerySecurity = openGallerySecurityState,
+                        openScanId = openScanIdState,
+                        openImageThreatReportId = openImageThreatReportIdState,
+                        pendingGmailCode = pendingGmailCodeState,
+                        onConsumeIntentExtras = {
+                            sharedTextState = null
+                            openScanIdState = null
+                        },
+                        onConsumeImageThreatReportId = {
+                            openImageThreatReportIdState = null
+                        },
+                        onConsumeSharedMedia = {
+                            sharedMediaUrisState = emptyList()
+                        },
+                        onConsumeGalleryFlag = {
+                            openGallerySecurityState = false
+                        },
+                        onSetManualInspectUrl = { url ->
+                            sharedTextState = url
+                            sharedIsUrlState = true
+                        },
+                        onConsumeGmailCode = {
+                            pendingGmailCodeState = null
+                        }
+                    )
+                }
             }
         }
     }
@@ -151,7 +177,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        if (intent.getBooleanExtra(AntiCrashGuard.EXTRA_CRASH_RECOVERY, false)) {
+            showCrashRecoveryState = true
+        }
+        runCatching { handleIncomingIntent(intent) }
+            .onFailure { AntiCrashGuard.recordNonFatal(this, "handle_new_intent", it) }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -231,26 +261,32 @@ private fun ShieldGuardAuthGate(
     onSetManualInspectUrl: (String) -> Unit,
     onConsumeGmailCode: () -> Unit
 ) {
-    val auth = remember { Firebase.auth }
-    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    val auth = remember(app) { FirebaseAvailability.safeAuth(app) }
+    var currentUser by remember(auth) { mutableStateOf(auth?.currentUser) }
 
     DisposableEffect(auth) {
-        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            currentUser = firebaseAuth.currentUser
+        if (auth == null) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                currentUser = firebaseAuth.currentUser
+            }
+            auth.addAuthStateListener(listener)
+            onDispose { auth.removeAuthStateListener(listener) }
         }
-        auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
     }
 
+    val isLocalOfflineMode = auth == null
     val user = currentUser
-    if (user == null) {
+    if (!isLocalOfflineMode && user == null) {
         AuthScreen(
             onAuthSuccess = {
-                currentUser = Firebase.auth.currentUser
+                currentUser = auth?.currentUser
             }
         )
     } else {
-        val uid = user.uid
+        val uid = user?.uid ?: "local_device"
+        val accountLabel = user?.email ?: user?.displayName ?: "Local Device (Offline Protection)"
         key(uid) {
             val viewModel: ShieldGuardViewModel = viewModel(
                 key = uid,
@@ -291,7 +327,9 @@ private fun ShieldGuardAuthGate(
             )
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
-            val credentialManager = remember(context) { CredentialManager.create(context) }
+            val credentialManager = remember(context) {
+                runCatching { CredentialManager.create(context) }.getOrNull()
+            }
 
             LaunchedEffect(pendingGmailCode) {
                 val code = pendingGmailCode
@@ -310,12 +348,18 @@ private fun ShieldGuardAuthGate(
                 viewModel = viewModel,
                 mediaViewModel = mediaViewModel,
                 imageThreatViewModel = imageThreatViewModel,
-                accountLabel = user.email ?: user.displayName ?: uid,
+                accountLabel = accountLabel,
                 onSignOut = {
-                    signOut(
-                        credentialManager = credentialManager,
-                        scope = scope
-                    )
+                    val manager = credentialManager
+                    if (manager != null) {
+                        signOut(
+                            context = context,
+                            credentialManager = manager,
+                            scope = scope
+                        )
+                    } else {
+                        runCatching { FirebaseAvailability.safeAuth(context)?.signOut() }
+                    }
                 },
                 sharedText = sharedText,
                 sharedIsUrl = sharedIsUrl,

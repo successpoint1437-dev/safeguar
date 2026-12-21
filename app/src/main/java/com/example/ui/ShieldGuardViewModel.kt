@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -48,45 +49,51 @@ data class ShieldGuardUiState(
 
 class ShieldGuardViewModel(
     private val repository: ShieldGuardRepository,
-    private val cloudSync: CloudSyncRepository,
+    private val cloudSync: CloudSyncRepository?,
     private val currentUserId: String
 ) : ViewModel() {
 
     val cloudScansState: StateFlow<CloudUiState<List<CloudScanRecord>>> =
-        cloudSync.observeScans(currentUserId)
-            .map<List<CloudScanRecord>, CloudUiState<List<CloudScanRecord>>> { CloudUiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing cloud scans", rootError)
-                emit(CloudUiState.Error(rootError.message ?: "Failed to sync cloud scan history"))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = CloudUiState.Loading
-            )
+        if (cloudSync == null) {
+            flowOf(CloudUiState.Success(emptyList<CloudScanRecord>()))
+        } else {
+            cloudSync.observeScans(currentUserId)
+                .map<List<CloudScanRecord>, CloudUiState<List<CloudScanRecord>>> { CloudUiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing cloud scans", rootError)
+                    emit(CloudUiState.Error(rootError.message ?: "Failed to sync cloud scan history"))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = if (cloudSync == null) CloudUiState.Success(emptyList()) else CloudUiState.Loading
+        )
 
     val cloudCallersState: StateFlow<CloudUiState<List<CloudCallerRule>>> =
-        cloudSync.observeCallers(currentUserId)
-            .map<List<CloudCallerRule>, CloudUiState<List<CloudCallerRule>>> { CloudUiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing cloud caller rules", rootError)
-                emit(CloudUiState.Error(rootError.message ?: "Failed to sync caller rules"))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = CloudUiState.Loading
-            )
+        if (cloudSync == null) {
+            flowOf(CloudUiState.Success(emptyList<CloudCallerRule>()))
+        } else {
+            cloudSync.observeCallers(currentUserId)
+                .map<List<CloudCallerRule>, CloudUiState<List<CloudCallerRule>>> { CloudUiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing cloud caller rules", rootError)
+                    emit(CloudUiState.Error(rootError.message ?: "Failed to sync caller rules"))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = if (cloudSync == null) CloudUiState.Success(emptyList()) else CloudUiState.Loading
+        )
 
     private val localBundleFlow = combine(
         repository.settingsFlow,
@@ -139,6 +146,7 @@ class ShieldGuardViewModel(
             ?: (cloudCallers as? CloudUiState.Error)?.message
         val syncedCount = (cloudScans as? CloudUiState.Success)?.data?.size ?: 0
         val syncStatus = when {
+            cloudSync == null -> "Local Ready (Offline)"
             syncError != null -> "Sync Error"
             cloudScans is CloudUiState.Loading -> "Syncing..."
             else -> "Cloud Synced ($syncedCount)"
@@ -174,10 +182,12 @@ class ShieldGuardViewModel(
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            val currentSettings = repository.settingsFlow.first()
-            cloudSync.syncUserProfile(currentSettings).onFailure { err ->
-                _statusBanner.value = "Cloud profile sync warning: ${err.localizedMessage ?: "Retry later"}"
+        if (cloudSync != null) {
+            viewModelScope.launch {
+                val currentSettings = repository.settingsFlow.first()
+                cloudSync.syncUserProfile(currentSettings).onFailure { err ->
+                    _statusBanner.value = "Cloud profile sync warning: ${err.localizedMessage ?: "Retry later"}"
+                }
             }
         }
         viewModelScope.launch {

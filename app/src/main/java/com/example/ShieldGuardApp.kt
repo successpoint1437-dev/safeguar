@@ -8,6 +8,8 @@ import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.core.AntiCrashGuard
+import com.example.core.FirebaseAvailability
 import com.example.data.local.ProtectionPreferences
 import com.example.data.local.ShieldGuardDatabase
 import com.example.data.remote.CloudSyncRepository
@@ -20,8 +22,6 @@ import com.example.media.UniversalMediaSecurityEngine
 import com.example.ml.OnDeviceMlEngine
 import com.example.services.NotificationHelper
 import com.example.services.ProtectionMaintenanceWorker
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import java.util.concurrent.TimeUnit
 
@@ -30,11 +30,15 @@ class ShieldGuardApp : Application(), Configuration.Provider {
     val protectionEngine: ProtectionEngine by lazy { ProtectionEngine(mlEngine) }
     val database: ShieldGuardDatabase by lazy { ShieldGuardDatabase.getInstance(this) }
     val preferences: ProtectionPreferences by lazy { ProtectionPreferences(this) }
-    val firestore: FirebaseFirestore by lazy {
-        FirebaseFirestore.getInstance(getString(R.string.firestore_database_id))
+    val firestore: FirebaseFirestore? by lazy {
+        runCatching {
+            FirebaseAvailability.safeFirestore(this, getString(R.string.firestore_database_id))
+        }.getOrNull()
     }
-    val cloudSyncRepository: CloudSyncRepository by lazy {
-        CloudSyncRepository(firestore, Firebase.auth)
+    val cloudSyncRepository: CloudSyncRepository? by lazy {
+        val db = firestore ?: return@lazy null
+        val auth = FirebaseAvailability.safeAuth(this) ?: return@lazy null
+        CloudSyncRepository(db, auth)
     }
     val repository: ShieldGuardRepository by lazy {
         ShieldGuardRepository(
@@ -78,7 +82,9 @@ class ShieldGuardApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannels()
+        AntiCrashGuard.install(this)
+        runCatching { createNotificationChannels() }
+            .onFailure { AntiCrashGuard.recordNonFatal(this, "notification_channels", it) }
         scheduleMaintenanceWork()
     }
 
@@ -115,6 +121,8 @@ class ShieldGuardApp : Application(), Configuration.Provider {
                 ExistingPeriodicWorkPolicy.KEEP,
                 work
             )
+        }.onFailure {
+            AntiCrashGuard.recordNonFatal(this, "schedule_maintenance_work", it)
         }
     }
 }

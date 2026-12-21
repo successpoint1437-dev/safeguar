@@ -273,7 +273,7 @@ fun UrlProtectionScreen(
                             setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                                 onInterceptDownload(url, contentDisposition, mimeType)
                             }
-                            loadUrl(activeBrowserUrl!!)
+                            activeBrowserUrl?.let { loadUrl(it) }
                         }
                     },
                     update = { webView ->
