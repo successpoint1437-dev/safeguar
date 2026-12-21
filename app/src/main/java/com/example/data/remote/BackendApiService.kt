@@ -7,8 +7,6 @@ import okhttp3.OkHttpClient
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
-import retrofit2.http.Body
-import retrofit2.http.DELETE
 import retrofit2.http.Field
 import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
@@ -17,51 +15,6 @@ import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
-
-@JsonClass(generateAdapter = true)
-data class BackendAnalyzeRequest(
-    val source: String,
-    val content: String,
-    val subject: String? = null
-)
-
-@JsonClass(generateAdapter = true)
-data class BackendAnalyzeResponse(
-    val module: String,
-    val prediction: String,
-    val risk_category: String,
-    val calibrated_score: Double,
-    val model_version: String,
-    val indicators: List<String>,
-    val recommendations: List<String>
-)
-
-@JsonClass(generateAdapter = true)
-data class BackendHealthResponse(
-    val status: String,
-    val models_loaded: Int,
-    val database: String
-)
-
-interface ShieldGuardBackendApi {
-    @GET("api/health")
-    suspend fun getHealth(): Response<BackendHealthResponse>
-
-    @POST("api/sms/analyze")
-    suspend fun analyzeSms(@Body body: BackendAnalyzeRequest): Response<BackendAnalyzeResponse>
-
-    @POST("api/url/analyze")
-    suspend fun analyzeUrl(@Body body: BackendAnalyzeRequest): Response<BackendAnalyzeResponse>
-
-    @POST("api/email/analyze")
-    suspend fun analyzeEmail(@Body body: BackendAnalyzeRequest): Response<BackendAnalyzeResponse>
-
-    @POST("api/call/analyze")
-    suspend fun analyzeCall(@Body body: BackendAnalyzeRequest): Response<BackendAnalyzeResponse>
-
-    @DELETE("api/history/{id}")
-    suspend fun deleteHistory(@Path("id") id: String): Response<Unit>
-}
 
 @JsonClass(generateAdapter = true)
 data class GoogleTokenResponse(
@@ -157,22 +110,6 @@ object NetworkClientFactory {
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
-
-    fun createBackendApi(baseUrl: String): ShieldGuardBackendApi? {
-        val normalized = baseUrl.trim()
-        if (!normalized.startsWith("https://") && !normalized.startsWith("http://10.0.2.2") && !normalized.startsWith("http://127.0.0.1")) {
-            return null
-        }
-        val withSlash = if (normalized.endsWith("/")) normalized else "$normalized/"
-        return runCatching {
-            Retrofit.Builder()
-                .baseUrl(withSlash)
-                .client(okHttp)
-                .addConverterFactory(MoshiConverterFactory.create(moshi))
-                .build()
-                .create(ShieldGuardBackendApi::class.java)
-        }.getOrNull()
-    }
 
     val googleOAuthApi: GoogleOAuthApi by lazy {
         Retrofit.Builder()

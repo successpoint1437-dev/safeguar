@@ -4,7 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.ProtectionPreferences
+import com.example.data.remote.CloudSettingsStore
+import com.example.domain.model.UserProtectionSettings
 import com.example.imagethreat.ImageRiskLevel
 import com.example.imagethreat.ImageScanProgress
 import com.example.imagethreat.ImageScanSourceMode
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class ImageThreatUiState(
     val reports: List<ImageThreatReport> = emptyList(),
@@ -50,7 +52,7 @@ data class PreDownloadScanDialogState(
 
 class ImageThreatViewModel(
     private val repository: ImageThreatRepository,
-    private val preferences: ProtectionPreferences
+    private val settingsStore: CloudSettingsStore
 ) : ViewModel() {
 
     private val _isScanning = MutableStateFlow(false)
@@ -65,7 +67,7 @@ class ImageThreatViewModel(
 
     val uiState: StateFlow<ImageThreatUiState> = combine(
         repository.reportsFlow,
-        preferences.settingsFlow,
+        settingsStore.settingsFlow,
         _isScanning,
         _scanProgress,
         _selectedReportId,
@@ -73,7 +75,7 @@ class ImageThreatViewModel(
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val reports = values[0] as List<ImageThreatReport>
-        val settings = values[1] as com.example.data.local.UserProtectionSettings
+        val settings = values[1] as UserProtectionSettings
         val scanning = values[2] as Boolean
         val progress = values[3] as ImageScanProgress?
         val selectedId = values[4] as Long?
@@ -122,18 +124,52 @@ class ImageThreatViewModel(
                 notifyIfRisky = sourceMode != ImageScanSourceMode.MANUAL_DEEP_SCAN,
                 onProgress = { p -> _scanProgress.value = p }
             )
-            // Keep final step briefly visible so users perceive the real 8-stage scan
             delay(180)
             _isScanning.value = false
             _scanProgress.value = null
 
             result.onSuccess { report ->
                 _selectedReportId.value = report.id
-                _bannerMessage.value = "${report.riskLevel.label}: ${report.fileName}"
+                _bannerMessage.value = "${report.riskLevel.label}: ${report.sourceMode.badge}"
             }.onFailure { err ->
                 _errorMessage.value = err.localizedMessage ?: "Failed to scan selected file."
             }
         }
+    }
+
+    /**
+     * Scans a photo captured directly through the device camera, then removes the temporary
+     * capture file from app cache so no raw photo lingers on disk.
+     */
+    fun scanCameraCapture(uri: Uri, tempFile: File) {
+        viewModelScope.launch {
+            _isScanning.value = true
+            _errorMessage.value = null
+            _scanProgress.value = ImageScanProgress(1, 8, "Analyzing camera capture in isolated buffer", 0.08f)
+            try {
+                val result = repository.scanUri(
+                    uri = uri,
+                    sourceMode = ImageScanSourceMode.CAMERA_CAPTURE,
+                    notifyIfRisky = true,
+                    onProgress = { p -> _scanProgress.value = p }
+                )
+                delay(180)
+                result.onSuccess { report ->
+                    _selectedReportId.value = report.id
+                    _bannerMessage.value = "Camera Scan: ${report.riskLevel.label}"
+                }.onFailure { err ->
+                    _errorMessage.value = err.localizedMessage ?: "Failed to analyze captured photo."
+                }
+            } finally {
+                _isScanning.value = false
+                _scanProgress.value = null
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+            }
+        }
+    }
+
+    fun showScanError(message: String) {
+        _errorMessage.value = message
     }
 
     fun scanAccessibleMediaNow() {
@@ -154,7 +190,7 @@ class ImageThreatViewModel(
 
     fun setAutoMonitoring(context: Context, enabled: Boolean) {
         viewModelScope.launch {
-            preferences.setAutoImageThreatScanEnabled(enabled)
+            settingsStore.setAutoImageThreatScanEnabled(enabled)
             if (enabled) {
                 ImageThreatMonitorWorker.schedule(context)
                 _bannerMessage.value = "Post-download MediaStore monitoring enabled."
@@ -174,9 +210,9 @@ class ImageThreatViewModel(
                 reason = if (next) "${report.riskLevel.label}: ${report.summary}" else null
             )
             _bannerMessage.value = if (next) {
-                "Quarantined '${report.fileName}' for safe review."
+                "Quarantined scan report for safe review."
             } else {
-                "Restored '${report.fileName}' from quarantine."
+                "Restored scan report from quarantine."
             }
         }
     }
@@ -193,16 +229,13 @@ class ImageThreatViewModel(
             repository.deleteReportOnly(reportId)
             if (_selectedReportId.value == reportId) _selectedReportId.value = null
             _bannerMessage.value = if (fileAlsoDeleted) {
-                "File deleted (user confirmed) and report removed."
+                "File deleted (user confirmed) and report removed from Firebase."
             } else {
-                "Scan report removed. Original personal file was not deleted."
+                "Scan report removed from Firebase. Original personal file kept untouched."
             }
         }
     }
 
-    /**
-     * Secure In-App Browser Pre-Download Scan flow.
-     */
     fun interceptBrowserDownload(
         context: Context,
         url: String,

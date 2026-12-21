@@ -139,25 +139,28 @@ fun MediaClassificationBadge(
 fun MediaThumbnail(
     uriString: String,
     mimeType: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    requestedSizePx: Int = 240,
+    contentDescription: String = "Scanned image preview"
 ) {
     val context = LocalContext.current
     val isImage = mimeType.startsWith("image/", ignoreCase = true) && uriString.isNotBlank()
-    var bitmap by remember(uriString, isImage) {
-        mutableStateOf(if (isImage) MediaThumbCache.get(uriString) else null)
+    val cacheKey = "${uriString}@${requestedSizePx}"
+    var bitmap by remember(cacheKey, isImage) {
+        mutableStateOf(if (isImage) MediaThumbCache.get(cacheKey) else null)
     }
 
-    LaunchedEffect(uriString, isImage) {
+    LaunchedEffect(cacheKey, isImage) {
         if (isImage && bitmap == null) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     val uri = Uri.parse(uriString)
                     val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        context.contentResolver.loadThumbnail(uri, Size(240, 240), null)
+                        context.contentResolver.loadThumbnail(uri, Size(requestedSizePx, requestedSizePx), null)
                     } else {
-                        MediaOcrEngine.decodeSampledBitmap(context.contentResolver, uri, maxDimension = 240)
+                        MediaOcrEngine.decodeSampledBitmap(context.contentResolver, uri, maxDimension = requestedSizePx)
                     }
-                    bmp?.also { MediaThumbCache.put(uriString, it) }
+                    bmp?.also { MediaThumbCache.put(cacheKey, it) }
                 }.getOrNull()
             }
             bitmap = loaded
@@ -174,7 +177,7 @@ fun MediaThumbnail(
         if (currentBitmap != null && !currentBitmap.isRecycled) {
             Image(
                 bitmap = currentBitmap.asImageBitmap(),
-                contentDescription = "Media thumbnail",
+                contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -205,6 +208,7 @@ fun MediaResultDetailCard(
     onIgnoreFalsePositive: (() -> Unit)? = null,
     onDeleteRequest: (() -> Unit)? = null,
     onInspectUrlManually: ((String) -> Unit)? = null,
+    showFileName: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val accent = mediaRiskColor(result.classification)
@@ -227,12 +231,13 @@ fun MediaResultDetailCard(
                 MediaThumbnail(
                     uriString = result.contentUri,
                     mimeType = result.mimeType,
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(64.dp),
+                    requestedSizePx = 320
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = result.fileName,
+                        text = if (showFileName) result.fileName else result.category.displayName,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

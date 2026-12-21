@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.ProtectionPreferences
+import com.example.data.remote.CloudSettingsStore
 import com.example.domain.model.GalleryDashboardStats
 import com.example.domain.model.GalleryImageItem
 import com.example.domain.model.GalleryScanProgress
@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 
 class MediaSecurityViewModel(
     private val mediaEngine: UniversalMediaSecurityEngine,
-    private val preferences: ProtectionPreferences
+    private val settingsStore: CloudSettingsStore
 ) : ViewModel() {
 
     val findings: StateFlow<List<MediaAssessmentResult>> = mediaEngine.findingsFlow.stateIn(
@@ -108,7 +108,7 @@ class MediaSecurityViewModel(
 
     init {
         viewModelScope.launch {
-            preferences.settingsFlow.collect { settings ->
+            settingsStore.settingsFlow.collect { settings ->
                 _autoMediaScanEnabled.value = settings.autoMediaScanEnabled
                 _externalAiConsent.value = settings.externalAiMediaConsent
                 _lastGalleryScanMillis.value = settings.lastGalleryScanMillis
@@ -142,9 +142,9 @@ class MediaSecurityViewModel(
                 )
                 _selectedResult.value = res
                 _bannerMessage.value = if (res.fromCache) {
-                    "Loaded cached local scan for ${res.fileName} (${res.classification.label})."
+                    "Loaded cached scan: ${res.classification.label}"
                 } else {
-                    "Scanned ${res.fileName}: ${res.classification.label}"
+                    "Image scanned: ${res.classification.label}"
                 }
             }.onFailure { err ->
                 _bannerMessage.value = "Could not inspect file: ${err.localizedMessage ?: "unreadable URI"}"
@@ -162,19 +162,26 @@ class MediaSecurityViewModel(
             _isAnalyzing.value = true
             var lastResult: MediaAssessmentResult? = null
             var scanned = 0
+            var flagged = 0
             for (uri in uris) {
                 runCatching {
-                    lastResult = mediaEngine.analyzeUri(
+                    val res = mediaEngine.analyzeUri(
                         uri = uri,
                         sourceHint = sourceHint,
                         forceRescan = false,
                         logToSharedHistory = true
                     )
+                    lastResult = res
                     scanned++
+                    if (res.classification == MediaRiskClassification.SUSPICIOUS ||
+                        res.classification == MediaRiskClassification.DANGEROUS
+                    ) {
+                        flagged++
+                    }
                 }
             }
             lastResult?.let { _selectedResult.value = it }
-            _bannerMessage.value = "Completed local analysis of $scanned of ${uris.size} item(s)."
+            _bannerMessage.value = "Analyzed $scanned of ${uris.size} image(s) • $flagged flagged."
             _isAnalyzing.value = false
         }
     }
@@ -259,7 +266,7 @@ class MediaSecurityViewModel(
                     isPaused = false,
                     totalCount = targets.size,
                     scannedCount = 0,
-                    currentFileName = targets.first().displayName
+                    currentFileName = "Inspecting image 1 of ${targets.size}"
                 )
 
                 var count = 0
@@ -272,7 +279,7 @@ class MediaSecurityViewModel(
                     _scanProgress.value = _scanProgress.value.copy(
                         isPaused = false,
                         scannedCount = count,
-                        currentFileName = item.displayName
+                        currentFileName = "Inspecting image ${count + 1} of ${targets.size}"
                     )
                     val source = when {
                         item.isScreenshot -> MediaSourceType.SCREENSHOT
@@ -297,7 +304,7 @@ class MediaSecurityViewModel(
                 }
 
                 val finishedAt = System.currentTimeMillis()
-                preferences.setLastGalleryScanMillis(finishedAt)
+                settingsStore.setLastGalleryScanMillis(finishedAt)
                 _scanProgress.value = GalleryScanProgress(
                     isScanning = false,
                     isPaused = false,
@@ -306,7 +313,7 @@ class MediaSecurityViewModel(
                     currentFileName = "",
                     lastCompletedMillis = finishedAt
                 )
-                _bannerMessage.value = "Gallery scan finished: $count item(s) checked, $flagged flagged."
+                _bannerMessage.value = "Gallery scan finished: $count checked, $flagged dangerous/suspicious."
             } catch (_: CancellationException) {
                 _scanProgress.value = _scanProgress.value.copy(isScanning = false, isPaused = false)
                 _bannerMessage.value = "Gallery scan stopped."
@@ -351,7 +358,7 @@ class MediaSecurityViewModel(
             if (_selectedResult.value?.id == id) {
                 _selectedResult.value = null
             }
-            _bannerMessage.value = "Removed finding record (original file kept untouched)."
+            _bannerMessage.value = "Removed finding record (original image kept untouched)."
         }
     }
 
@@ -362,7 +369,7 @@ class MediaSecurityViewModel(
                 _selectedResult.value = null
             }
             refreshGallery(context)
-            _bannerMessage.value = "Original image deleted and local finding removed."
+            _bannerMessage.value = "Original image deleted and finding removed."
         }
     }
 
@@ -370,18 +377,18 @@ class MediaSecurityViewModel(
         viewModelScope.launch {
             mediaEngine.clearAllMediaHistory()
             _selectedResult.value = null
-            _bannerMessage.value = "Cleared local media security history."
+            _bannerMessage.value = "Cleared media security history from Firebase."
         }
     }
 
     fun setAutoMediaScan(context: Context, enabled: Boolean) {
         viewModelScope.launch {
-            preferences.setAutoMediaScanEnabled(enabled)
+            settingsStore.setAutoMediaScanEnabled(enabled)
             val appCtx = context.applicationContext
             if (enabled) {
                 MediaScanWorker.schedulePeriodic(appCtx)
                 MediaScanWorker.enqueueImmediateScan(appCtx)
-                _bannerMessage.value = "Background media monitoring scheduled (battery-safe, deferred)."
+                _bannerMessage.value = "Background media monitoring scheduled."
             } else {
                 MediaScanWorker.cancelPeriodic(appCtx)
                 _bannerMessage.value = "Background media monitoring disabled."
@@ -391,11 +398,11 @@ class MediaSecurityViewModel(
 
     fun setExternalAiConsent(consented: Boolean) {
         viewModelScope.launch {
-            preferences.setExternalAiMediaConsent(consented)
+            settingsStore.setExternalAiMediaConsent(consented)
             _bannerMessage.value = if (consented) {
-                "Optional redacted external analysis consent saved (still local-first)."
+                "Optional redacted external analysis consent saved."
             } else {
-                "Strictly local-only media analysis enforced."
+                "Strictly on-device media analysis enforced."
             }
         }
     }

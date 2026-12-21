@@ -150,14 +150,14 @@ fun AuthScreen(
 
                 AuthFeatureRow(
                     icon = Icons.Filled.VerifiedUser,
-                    title = "4 On-Device ML Scam Detectors",
-                    subtitle = "SMS, URL, Email, and Call Transcript models stay 100% local and deterministic."
+                    title = "5 On-Device ML Security Scanners",
+                    subtitle = "SMS, URL, Email, Call Transcript, and Image Threat models stay fast and deterministic."
                 )
                 Spacer(Modifier.height(10.dp))
                 AuthFeatureRow(
                     icon = Icons.Filled.CloudDone,
-                    title = "Private Cloud Firestore Sync",
-                    subtitle = "Redacted scan logs, quarantine restores, and caller overrides are isolated to your Google UID."
+                    title = "Private Firebase Firestore Storage",
+                    subtitle = "Redacted scan logs, quarantine states, and settings sync directly to your Google account."
                 )
                 Spacer(Modifier.height(10.dp))
                 AuthFeatureRow(
@@ -229,7 +229,7 @@ fun AuthScreen(
                         )
                     } else {
                         Text(
-                            text = "Sign in with Google",
+                            text = "Continue with Google",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )

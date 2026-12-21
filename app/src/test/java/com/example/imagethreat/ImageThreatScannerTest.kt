@@ -195,6 +195,23 @@ class ImageThreatScannerTest {
         assertTrue(imgMetrics.f1Score > 0.7)
     }
 
+    @Test
+    fun `camera capture scan mode preserves source metadata during analysis`() {
+        val rgb = ByteArray(16 * 16 * 3) { idx -> ((idx * 4) and 0xFE).toByte() }
+        val png = buildValidPng(16, 16, rgb)
+        val report = engine.analyzeBytes(
+            bytes = png,
+            fileName = "camera_capture.png",
+            declaredMime = "image/png",
+            contentUri = "content://test/camera_capture.png",
+            sourceMode = ImageScanSourceMode.CAMERA_CAPTURE,
+            pixelSample = rgb
+        )
+        assertEquals(ImageScanSourceMode.CAMERA_CAPTURE, report.sourceMode)
+        assertEquals("Camera Scan", report.sourceMode.badge)
+        assertEquals("image/png", report.detectedMagicMime)
+    }
+
     private fun buildValidPng(
         width: Int,
         height: Int,

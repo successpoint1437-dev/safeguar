@@ -10,8 +10,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.example.core.AntiCrashGuard
 import com.example.core.FirebaseAvailability
-import com.example.data.local.ProtectionPreferences
-import com.example.data.local.ShieldGuardDatabase
+import com.example.data.remote.CloudSettingsStore
 import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.ShieldGuardRepository
 import com.example.engine.ProtectionEngine
@@ -28,51 +27,66 @@ import java.util.concurrent.TimeUnit
 class ShieldGuardApp : Application(), Configuration.Provider {
     val mlEngine: OnDeviceMlEngine by lazy { OnDeviceMlEngine.fromAssets(this) }
     val protectionEngine: ProtectionEngine by lazy { ProtectionEngine(mlEngine) }
-    val database: ShieldGuardDatabase by lazy { ShieldGuardDatabase.getInstance(this) }
-    val preferences: ProtectionPreferences by lazy { ProtectionPreferences(this) }
+
     val firestore: FirebaseFirestore? by lazy {
         runCatching {
             FirebaseAvailability.safeFirestore(this, getString(R.string.firestore_database_id))
         }.getOrNull()
     }
+
     val cloudSyncRepository: CloudSyncRepository? by lazy {
         val db = firestore ?: return@lazy null
         val auth = FirebaseAvailability.safeAuth(this) ?: return@lazy null
         CloudSyncRepository(db, auth)
     }
+
+    val settingsStore: CloudSettingsStore by lazy {
+        CloudSettingsStore(cloudSyncProvider = { cloudSyncRepository })
+    }
+
     val repository: ShieldGuardRepository by lazy {
         ShieldGuardRepository(
             mlEngine = mlEngine,
             protectionEngine = protectionEngine,
-            scanHistoryDao = database.scanHistoryDao(),
-            smsMessageDao = database.smsMessageDao(),
-            callerRiskDao = database.callerRiskDao(),
-            preferences = preferences,
-            cloudSync = cloudSyncRepository,
-            imageThreatReportDao = database.imageThreatReportDao()
-        )
+            settingsStore = settingsStore,
+            cloudSyncProvider = { cloudSyncRepository }
+        ).also { repo ->
+            repo.bindImageThreatCallbacks(
+                onRestoreByScanId = { scanId -> imageThreatRepository.restoreByScanHistoryId(scanId) },
+                onDeleteByScanId = { scanId -> imageThreatRepository.deleteByScanHistoryId(scanId) },
+                onClearAll = { imageThreatRepository.clearAll() }
+            )
+        }
     }
+
     val mediaSecurityEngine: UniversalMediaSecurityEngine by lazy {
         UniversalMediaSecurityEngine(
             context = this,
             mlEngine = mlEngine,
             protectionEngine = protectionEngine,
-            mediaFindingDao = database.mediaFindingDao(),
-            mediaScanQueueDao = database.mediaScanQueueDao(),
-            scanHistoryDao = database.scanHistoryDao(),
-            preferences = preferences
+            settingsStore = settingsStore,
+            shieldGuardRepository = repository,
+            cloudSyncProvider = { cloudSyncRepository }
         )
     }
+
     val imageThreatEngine: ImageThreatAnalysisEngine by lazy {
         ImageThreatAnalysisEngine(ImageThreatMlModel.fromAssets(this))
     }
+
     val imageThreatRepository: ImageThreatRepository by lazy {
         ImageThreatRepository(
             context = this,
             engine = imageThreatEngine,
-            reportDao = database.imageThreatReportDao(),
-            scanHistoryDao = database.scanHistoryDao()
+            shieldGuardRepository = repository,
+            cloudSyncProvider = { cloudSyncRepository }
         )
+    }
+
+    fun clearSessionDataOnSignOut() {
+        repository.resetOnSignOut()
+        mediaSecurityEngine.resetOnSignOut()
+        imageThreatRepository.resetOnSignOut()
     }
 
     override val workManagerConfiguration: Configuration

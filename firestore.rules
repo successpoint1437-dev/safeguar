@@ -37,17 +37,24 @@ service cloud.firestore {
     }
 
     function isValidModule(value) {
-      return value is string && value in ['SMS', 'URL', 'EMAIL', 'CALL_SCREEN', 'CALL_TRANSCRIPT'];
+      return value is string && value in [
+        'SMS', 'URL', 'EMAIL', 'CALL_SCREEN', 'CALL_TRANSCRIPT',
+        'MEDIA_SECURITY', 'GALLERY_SECURITY', 'IMAGE_THREAT'
+      ];
     }
 
     function isValidScore(value) {
       return (value is float || value is int) && value >= 0.0 && value <= 1.0;
     }
 
+    function isNumber(value) {
+      return value is float || value is int;
+    }
+
     function isBoundedStringList(value, maxLen) {
       return value is list &&
              value.size() <= maxLen &&
-             (value.size() == 0 || (value[0] is string && value[0].size() <= 200));
+             (value.size() == 0 || (value[0] is string && value[0].size() <= 300));
     }
 
     // --- Validation Blueprints ---
@@ -59,7 +66,18 @@ service cloud.firestore {
              data.sensitivityMode is string && data.sensitivityMode in ['BALANCED', 'STRICT'] &&
              data.autoQuarantineEnabled is bool &&
              data.autoBlockConfirmedCalls is bool &&
-             data.redactSensitiveHistory is bool;
+             data.redactSensitiveHistory is bool &&
+             (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+             (!('darkThemeEnabled' in data) || data.darkThemeEnabled is bool) &&
+             (!('smsGuardEnabled' in data) || data.smsGuardEnabled is bool) &&
+             (!('urlGuardEnabled' in data) || data.urlGuardEnabled is bool) &&
+             (!('emailGuardEnabled' in data) || data.emailGuardEnabled is bool) &&
+             (!('callGuardEnabled' in data) || data.callGuardEnabled is bool) &&
+             (!('autoMediaScanEnabled' in data) || data.autoMediaScanEnabled is bool) &&
+             (!('autoImageThreatScanEnabled' in data) || data.autoImageThreatScanEnabled is bool) &&
+             (!('externalAiMediaConsent' in data) || data.externalAiMediaConsent is bool) &&
+             (!('lastGalleryScanMillis' in data) || (data.lastGalleryScanMillis is int && data.lastGalleryScanMillis >= 0)) &&
+             (!('gmailAccountEmail' in data) || (data.gmailAccountEmail is string && data.gmailAccountEmail.size() <= 160));
     }
 
     function isValidCloudScanRecord(data) {
@@ -73,9 +91,9 @@ service cloud.firestore {
              isValidRiskCategory(data.riskCategory) &&
              isValidProtectionAction(data.protectionAction) &&
              data.modelVersion is string && data.modelVersion.size() >= 1 && data.modelVersion.size() <= 60 &&
-             data.modelAlgorithm is string && data.modelAlgorithm.size() >= 1 && data.modelAlgorithm.size() <= 80 &&
-             isBoundedStringList(data.indicators, 10) &&
-             isBoundedStringList(data.recommendations, 10) &&
+             data.modelAlgorithm is string && data.modelAlgorithm.size() >= 1 && data.modelAlgorithm.size() <= 100 &&
+             isBoundedStringList(data.indicators, 12) &&
+             isBoundedStringList(data.recommendations, 12) &&
              data.quarantined is bool &&
              (!('userFeedback' in data) || (data.userFeedback is string && data.userFeedback.size() <= 120)) &&
              data.clientTimestampMillis is int && data.clientTimestampMillis >= 0;
@@ -94,6 +112,81 @@ service cloud.firestore {
              data.lastReason is string && data.lastReason.size() <= 200;
     }
 
+    function isValidCloudSmsMessage(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.recordId is int && data.recordId >= 0 &&
+             data.sender is string && data.sender.size() >= 1 && data.sender.size() <= 120 &&
+             data.redactedBody is string && data.redactedBody.size() <= 1000 &&
+             isValidRiskCategory(data.riskCategory) &&
+             isValidScore(data.calibratedScore) &&
+             isValidProtectionAction(data.protectionAction) &&
+             isBoundedStringList(data.indicators, 12) &&
+             data.quarantined is bool &&
+             data.receivedAtMillis is int && data.receivedAtMillis >= 0 &&
+             data.scanHistoryId is int && data.scanHistoryId >= 0;
+    }
+
+    function isValidCloudMediaFinding(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.recordId is int && data.recordId >= 0 &&
+             data.sha256Hash is string && data.sha256Hash.size() >= 1 && data.sha256Hash.size() <= 128 &&
+             data.contentUri is string && data.contentUri.size() <= 512 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.mimeType is string && data.mimeType.size() <= 120 &&
+             data.sourceType is string && data.sourceType.size() <= 40 &&
+             data.isScreenshot is bool &&
+             data.classification is string && data.classification in ['SAFE', 'SUSPICIOUS', 'DANGEROUS', 'UNKNOWN'] &&
+             data.category is string && data.category.size() <= 60 &&
+             isValidScore(data.riskScore) &&
+             data.redactedPreview is string && data.redactedPreview.size() <= 1000 &&
+             isBoundedStringList(data.detectedUrls, 20) &&
+             isBoundedStringList(data.detectedPhoneNumbers, 20) &&
+             isBoundedStringList(data.detectedUpiIds, 20) &&
+             isBoundedStringList(data.qrSummaryLines, 20) &&
+             isBoundedStringList(data.indicators, 20) &&
+             data.explanation is string && data.explanation.size() <= 1000 &&
+             data.recommendedAction is string && data.recommendedAction.size() <= 600 &&
+             data.reviewStatus is string && data.reviewStatus in ['PENDING_REVIEW', 'REVIEWED', 'FALSE_POSITIVE_IGNORED'] &&
+             data.sizeBytes is int && data.sizeBytes >= 0 &&
+             data.scannedAtMillis is int && data.scannedAtMillis >= 0 &&
+             data.scanHistoryId is int && data.scanHistoryId >= 0 &&
+             (!('apkSummary' in data) || (data.apkSummary is string && data.apkSummary.size() <= 1200));
+    }
+
+    function isValidCloudImageThreatReport(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.recordId is int && data.recordId >= 0 &&
+             data.sha256Hash is string && data.sha256Hash.size() >= 1 && data.sha256Hash.size() <= 128 &&
+             data.contentUri is string && data.contentUri.size() <= 512 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.declaredMime is string && data.declaredMime.size() <= 120 &&
+             data.detectedMagicMime is string && data.detectedMagicMime.size() <= 120 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 &&
+             data.sourceMode is string && data.sourceMode.size() <= 48 &&
+             data.riskLevel is string && data.riskLevel in ['LOW_RISK', 'INCONCLUSIVE', 'MEDIUM_RISK', 'HIGH_RISK'] &&
+             isValidScore(data.calibratedScore) &&
+             isValidScore(data.mlProbability) &&
+             data.modelVersion is string && data.modelVersion.size() <= 60 &&
+             data.modelAlgorithm is string && data.modelAlgorithm.size() <= 120 &&
+             data.summary is string && data.summary.size() <= 600 &&
+             isBoundedStringList(data.recommendations, 12) &&
+             data.findingsJson is string && data.findingsJson.size() <= 12000 &&
+             isNumber(data.globalEntropyBits) &&
+             isNumber(data.tailEntropyBits) &&
+             data.trailingBytes is int && data.trailingBytes >= 0 &&
+             isNumber(data.trailingRatio) &&
+             isNumber(data.lsbChiSquareScore) &&
+             isNumber(data.lsbOneRatio) &&
+             isNumber(data.metadataAnomalyScore) &&
+             data.embeddedPayloadHits is int && data.embeddedPayloadHits >= 0 &&
+             data.signatureMatch is bool &&
+             data.isQuarantined is bool &&
+             data.warningAcknowledged is bool &&
+             (!('quarantineReason' in data) || (data.quarantineReason is string && data.quarantineReason.size() <= 600)) &&
+             data.scannedAtMillis is int && data.scannedAtMillis >= 0 &&
+             data.scanHistoryId is int && data.scanHistoryId >= 0;
+    }
+
     // --- Collection Match Rules ---
 
     match /users/{userId} {
@@ -110,7 +203,12 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'displayName', 'email', 'sensitivityMode',
                          'autoQuarantineEnabled', 'autoBlockConfirmedCalls',
-                         'redactSensitiveHistory', 'createdAt', 'updatedAt'
+                         'redactSensitiveHistory', 'onboardingCompleted',
+                         'darkThemeEnabled', 'smsGuardEnabled', 'urlGuardEnabled',
+                         'emailGuardEnabled', 'callGuardEnabled',
+                         'autoMediaScanEnabled', 'autoImageThreatScanEnabled',
+                         'externalAiMediaConsent', 'lastGalleryScanMillis',
+                         'gmailAccountEmail', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp &&
                        incoming().createdAt <= request.time &&
@@ -128,7 +226,12 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'email', 'sensitivityMode',
                          'autoQuarantineEnabled', 'autoBlockConfirmedCalls',
-                         'redactSensitiveHistory', 'updatedAt'
+                         'redactSensitiveHistory', 'onboardingCompleted',
+                         'darkThemeEnabled', 'smsGuardEnabled', 'urlGuardEnabled',
+                         'emailGuardEnabled', 'callGuardEnabled',
+                         'autoMediaScanEnabled', 'autoImageThreatScanEnabled',
+                         'externalAiMediaConsent', 'lastGalleryScanMillis',
+                         'gmailAccountEmail', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -167,14 +270,12 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp &&
                          incoming().updatedAt <= request.time &&
-                         (
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'quarantined', 'protectionAction', 'userFeedback', 'updatedAt'
-                           ]) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'userFeedback', 'updatedAt'
-                           ])
-                         );
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'sourceLabel', 'analyzedPreview', 'predictionLabel',
+                           'calibratedScore', 'riskCategory', 'protectionAction',
+                           'indicators', 'recommendations', 'quarantined',
+                           'userFeedback', 'clientTimestampMillis', 'updatedAt'
+                         ]);
 
         allow delete: if isOwner(userId) && isValidId(scanId);
       }
@@ -217,6 +318,148 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(callerId);
+      }
+
+      match /smsMessages/{smsId} {
+        allow get: if isOwner(userId) && isValidId(smsId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(smsId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'recordId', 'sender', 'redactedBody',
+                           'riskCategory', 'calibratedScore', 'protectionAction',
+                           'indicators', 'quarantined', 'receivedAtMillis',
+                           'scanHistoryId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'recordId', 'sender', 'redactedBody',
+                           'riskCategory', 'calibratedScore', 'protectionAction',
+                           'indicators', 'quarantined', 'receivedAtMillis',
+                           'scanHistoryId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidCloudSmsMessage(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(smsId) &&
+                         isValidCloudSmsMessage(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'quarantined', 'protectionAction', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(smsId);
+      }
+
+      match /mediaFindings/{findingId} {
+        allow get: if isOwner(userId) && isValidId(findingId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(findingId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'recordId', 'sha256Hash', 'contentUri',
+                           'fileName', 'mimeType', 'sourceType', 'isScreenshot',
+                           'classification', 'category', 'riskScore',
+                           'redactedPreview', 'detectedUrls', 'detectedPhoneNumbers',
+                           'detectedUpiIds', 'qrSummaryLines', 'indicators',
+                           'explanation', 'recommendedAction', 'reviewStatus',
+                           'sizeBytes', 'scannedAtMillis', 'scanHistoryId',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'recordId', 'sha256Hash', 'contentUri',
+                           'fileName', 'mimeType', 'sourceType', 'isScreenshot',
+                           'classification', 'category', 'riskScore',
+                           'redactedPreview', 'detectedUrls', 'detectedPhoneNumbers',
+                           'detectedUpiIds', 'qrSummaryLines', 'indicators',
+                           'explanation', 'recommendedAction', 'reviewStatus',
+                           'sizeBytes', 'scannedAtMillis', 'scanHistoryId',
+                           'apkSummary', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidCloudMediaFinding(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(findingId) &&
+                         isValidCloudMediaFinding(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'contentUri', 'classification', 'category', 'riskScore',
+                           'redactedPreview', 'detectedUrls', 'detectedPhoneNumbers',
+                           'detectedUpiIds', 'qrSummaryLines', 'indicators',
+                           'explanation', 'recommendedAction', 'reviewStatus',
+                           'scannedAtMillis', 'scanHistoryId', 'apkSummary', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(findingId);
+      }
+
+      match /imageThreatReports/{reportId} {
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'recordId', 'sha256Hash', 'contentUri',
+                           'fileName', 'declaredMime', 'detectedMagicMime',
+                           'sizeBytes', 'sourceMode', 'riskLevel',
+                           'calibratedScore', 'mlProbability', 'modelVersion',
+                           'modelAlgorithm', 'summary', 'recommendations',
+                           'findingsJson', 'globalEntropyBits', 'tailEntropyBits',
+                           'trailingBytes', 'trailingRatio', 'lsbChiSquareScore',
+                           'lsbOneRatio', 'metadataAnomalyScore', 'embeddedPayloadHits',
+                           'signatureMatch', 'isQuarantined', 'warningAcknowledged',
+                           'scannedAtMillis', 'scanHistoryId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'recordId', 'sha256Hash', 'contentUri',
+                           'fileName', 'declaredMime', 'detectedMagicMime',
+                           'sizeBytes', 'sourceMode', 'riskLevel',
+                           'calibratedScore', 'mlProbability', 'modelVersion',
+                           'modelAlgorithm', 'summary', 'recommendations',
+                           'findingsJson', 'globalEntropyBits', 'tailEntropyBits',
+                           'trailingBytes', 'trailingRatio', 'lsbChiSquareScore',
+                           'lsbOneRatio', 'metadataAnomalyScore', 'embeddedPayloadHits',
+                           'signatureMatch', 'isQuarantined', 'warningAcknowledged',
+                           'quarantineReason', 'scannedAtMillis', 'scanHistoryId',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidCloudImageThreatReport(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         isValidCloudImageThreatReport(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'contentUri', 'riskLevel', 'calibratedScore', 'mlProbability',
+                           'summary', 'recommendations', 'findingsJson', 'isQuarantined',
+                           'warningAcknowledged', 'quarantineReason', 'scannedAtMillis',
+                           'scanHistoryId', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(reportId);
       }
     }
   }

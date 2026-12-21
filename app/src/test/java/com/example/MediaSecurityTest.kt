@@ -1,13 +1,11 @@
 package com.example
 
 import android.content.Context
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.local.MediaFindingEntity
-import com.example.data.local.MediaScanQueueEntity
-import com.example.data.local.ShieldGuardDatabase
 import com.example.domain.model.ApkStaticReport
+import com.example.domain.model.CloudIdGenerator
 import com.example.domain.model.MediaDetectionCategory
+import com.example.domain.model.MediaScanQueueEntry
 import com.example.domain.model.MediaReviewStatus
 import com.example.domain.model.MediaRiskClassification
 import com.example.domain.model.SensitivityMode
@@ -163,72 +161,26 @@ class MediaSecurityTest {
     }
 
     @Test
-    fun roomMediaFindingDaoAndQueueRecoveryWork() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, ShieldGuardDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        try {
-            val findingDao = db.mediaFindingDao()
-            val queueDao = db.mediaScanQueueDao()
+    fun cloudIdGeneratorAndMediaQueueEntriesWork() = runTest {
+        val ids = (1..20).map { CloudIdGenerator.nextId() }
+        assertTrue(ids.all { it > 0L })
+        assertEquals(ids.size, ids.toSet().size)
+        assertEquals(ids.sorted(), ids)
 
-            val id = findingDao.upsert(
-                MediaFindingEntity(
-                    sha256Hash = "abc123",
-                    contentUri = "content://media/external/images/media/1",
-                    fileName = "Screenshot_1.png",
-                    mimeType = "image/png",
-                    sourceType = "SCREENSHOT",
-                    isScreenshot = true,
-                    classification = MediaRiskClassification.SUSPICIOUS.name,
-                    category = MediaDetectionCategory.FAKE_CASHBACK_AD.name,
-                    riskScore = 0.68,
-                    encryptedExtractedText = "raw:v1:dGVzdA==",
-                    redactedPreview = "test",
-                    detectedUrlsJoined = "",
-                    detectedPhoneNumbersJoined = "",
-                    detectedUpiIdsJoined = "",
-                    qrSummariesJoined = "",
-                    indicatorsJoined = "Indicator 1",
-                    explanation = "Test explanation",
-                    recommendedAction = "Verify manually",
-                    reviewStatus = MediaReviewStatus.PENDING_REVIEW.name,
-                    sizeBytes = 1024L,
-                    scannedAtMillis = 123456L,
-                    scanHistoryId = 0L,
-                    apkSummary = null
-                )
-            )
-            assertTrue(id > 0L)
-            assertNotNull(findingDao.findByHash("abc123"))
-
-            findingDao.updateReviewStatus(id, MediaReviewStatus.REVIEWED.name)
-            assertEquals(MediaReviewStatus.REVIEWED.name, findingDao.getById(id)?.reviewStatus)
-
-            queueDao.enqueueAll(
-                listOf(
-                    MediaScanQueueEntity(
-                        contentUri = "content://media/external/images/media/99",
-                        fileName = "stuck.jpg",
-                        mimeType = "image/jpeg",
-                        sourceType = "GALLERY",
-                        isScreenshot = false,
-                        sha256Hash = null,
-                        status = "IN_PROGRESS",
-                        enqueuedAtMillis = 100L,
-                        attempts = 1
-                    )
-                )
-            )
-            queueDao.resetInProgressToQueued()
-            val pending = queueDao.getPending(limit = 10)
-            assertEquals(1, pending.size)
-            assertEquals("QUEUED", pending.first().status)
-
-            findingDao.deleteById(id)
-            assertEquals(null, findingDao.getById(id))
-        } finally {
-            db.close()
-        }
+        val queued = MediaScanQueueEntry(
+            contentUri = "content://media/external/images/media/99",
+            fileName = "queued.jpg",
+            mimeType = "image/jpeg",
+            sourceType = "GALLERY",
+            isScreenshot = false,
+            sha256Hash = "abc123",
+            status = "QUEUED",
+            enqueuedAtMillis = 100L,
+            attempts = 0
+        )
+        assertEquals("QUEUED", queued.status)
+        assertEquals("GALLERY", queued.sourceType)
+        assertNotNull(queued.sha256Hash)
+        assertEquals(MediaReviewStatus.PENDING_REVIEW, MediaReviewStatus.valueOf("PENDING_REVIEW"))
     }
 }

@@ -5,45 +5,26 @@
       "description": "Authenticated user's ShieldGuard protection preferences and cloud sync profile.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated Firebase UID matching the parent document ID."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "User display name or fallback account label (1-80 chars)."
-        },
-        "email": {
-          "type": "string",
-          "description": "Optional Google account email (0-160 chars)."
-        },
-        "sensitivityMode": {
-          "type": "string",
-          "enum": ["BALANCED", "STRICT"],
-          "description": "Active protection engine risk threshold mode."
-        },
-        "autoQuarantineEnabled": {
-          "type": "boolean",
-          "description": "Whether confirmed SMS scams are automatically moved to quarantine."
-        },
-        "autoBlockConfirmedCalls": {
-          "type": "boolean",
-          "description": "Whether confirmed spoofed callers are automatically blocked."
-        },
-        "redactSensitiveHistory": {
-          "type": "boolean",
-          "description": "Whether OTPs, PINs, and card numbers are redacted prior to saving."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp (FieldValue.serverTimestamp()) when profile was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp (FieldValue.serverTimestamp()) of latest update."
-        }
+        "userId": { "type": "string", "description": "Authenticated Firebase UID matching parent document ID." },
+        "displayName": { "type": "string", "description": "User display name or fallback account label (1-80 chars)." },
+        "email": { "type": "string", "description": "Optional Google account email (0-160 chars)." },
+        "sensitivityMode": { "type": "string", "enum": ["BALANCED", "STRICT"] },
+        "autoQuarantineEnabled": { "type": "boolean" },
+        "autoBlockConfirmedCalls": { "type": "boolean" },
+        "redactSensitiveHistory": { "type": "boolean" },
+        "onboardingCompleted": { "type": "boolean" },
+        "darkThemeEnabled": { "type": "boolean" },
+        "smsGuardEnabled": { "type": "boolean" },
+        "urlGuardEnabled": { "type": "boolean" },
+        "emailGuardEnabled": { "type": "boolean" },
+        "callGuardEnabled": { "type": "boolean" },
+        "autoMediaScanEnabled": { "type": "boolean" },
+        "autoImageThreatScanEnabled": { "type": "boolean" },
+        "externalAiMediaConsent": { "type": "boolean" },
+        "lastGalleryScanMillis": { "type": "integer" },
+        "gmailAccountEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "userId",
@@ -58,105 +39,36 @@
     },
     "CloudScanRecord": {
       "title": "CloudScanRecord",
-      "description": "Privacy-redacted on-device ML risk assessment synced to the authenticated user's Firestore subcollection.",
+      "description": "Privacy-redacted on-device ML risk assessment stored in Firestore.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated owner UID matching the parent /users/{userId} wildcard."
-        },
-        "localScanId": {
-          "type": "integer",
-          "description": "Local Room primary key for cross-device correlation."
-        },
+        "userId": { "type": "string" },
+        "localScanId": { "type": "integer" },
         "module": {
           "type": "string",
-          "enum": ["SMS", "URL", "EMAIL", "CALL_SCREEN", "CALL_TRANSCRIPT"],
-          "description": "Detection module that produced this assessment."
+          "enum": ["SMS", "URL", "EMAIL", "CALL_SCREEN", "CALL_TRANSCRIPT", "MEDIA_SECURITY", "GALLERY_SECURITY", "IMAGE_THREAT"]
         },
-        "sourceLabel": {
-          "type": "string",
-          "description": "Redacted sender, domain, or caller label (1-160 chars)."
-        },
-        "analyzedPreview": {
-          "type": "string",
-          "description": "Privacy-redacted snippet of analyzed content (0-600 chars)."
-        },
-        "predictionLabel": {
-          "type": "string",
-          "description": "Model classification label (1-80 chars)."
-        },
-        "calibratedScore": {
-          "type": "number",
-          "description": "Calibrated scam probability between 0.0 and 1.0."
-        },
-        "riskCategory": {
-          "type": "string",
-          "enum": ["LOWER_RISK", "UNCERTAIN", "HIGH_RISK", "CONFIRMED_THREAT"],
-          "description": "Normalized risk category."
-        },
-        "protectionAction": {
-          "type": "string",
-          "enum": ["ALLOWED", "WARNED", "QUARANTINED", "BLOCKED"],
-          "description": "Action taken by ProtectionEngine."
-        },
-        "modelVersion": {
-          "type": "string",
-          "description": "Bundled ML model artifact version string."
-        },
-        "modelAlgorithm": {
-          "type": "string",
-          "description": "Trained ML algorithm name."
-        },
-        "indicators": {
-          "type": "array",
-          "description": "Up to 10 top explanatory indicators."
-        },
-        "recommendations": {
-          "type": "array",
-          "description": "Up to 10 recommended user safety actions."
-        },
-        "quarantined": {
-          "type": "boolean",
-          "description": "Whether the scanned item is currently quarantined."
-        },
-        "userFeedback": {
-          "type": "string",
-          "description": "Optional user false-positive or accuracy feedback (<=120 chars)."
-        },
-        "clientTimestampMillis": {
-          "type": "integer",
-          "description": "Client epoch milliseconds when local scan occurred."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp (FieldValue.serverTimestamp()) when synced."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp (FieldValue.serverTimestamp()) when updated."
-        }
+        "sourceLabel": { "type": "string" },
+        "analyzedPreview": { "type": "string" },
+        "predictionLabel": { "type": "string" },
+        "calibratedScore": { "type": "number" },
+        "riskCategory": { "type": "string", "enum": ["LOWER_RISK", "UNCERTAIN", "HIGH_RISK", "CONFIRMED_THREAT"] },
+        "protectionAction": { "type": "string", "enum": ["ALLOWED", "WARNED", "QUARANTINED", "BLOCKED"] },
+        "modelVersion": { "type": "string" },
+        "modelAlgorithm": { "type": "string" },
+        "indicators": { "type": "array" },
+        "recommendations": { "type": "array" },
+        "quarantined": { "type": "boolean" },
+        "userFeedback": { "type": "string" },
+        "clientTimestampMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "localScanId",
-        "module",
-        "sourceLabel",
-        "analyzedPreview",
-        "predictionLabel",
-        "calibratedScore",
-        "riskCategory",
-        "protectionAction",
-        "modelVersion",
-        "modelAlgorithm",
-        "indicators",
-        "recommendations",
-        "quarantined",
-        "clientTimestampMillis",
-        "createdAt",
-        "updatedAt"
+        "userId", "localScanId", "module", "sourceLabel", "analyzedPreview",
+        "predictionLabel", "calibratedScore", "riskCategory", "protectionAction",
+        "modelVersion", "modelAlgorithm", "indicators", "recommendations",
+        "quarantined", "clientTimestampMillis", "createdAt", "updatedAt"
       ]
     },
     "CloudCallerRule": {
@@ -164,93 +76,167 @@
       "description": "Per-user caller reputation, STIR/SHAKEN status, and whitelist/blacklist override.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Authenticated owner UID matching the parent /users/{userId} wildcard."
-        },
-        "phoneNumber": {
-          "type": "string",
-          "description": "Caller number string (1-40 chars)."
-        },
-        "riskCategory": {
-          "type": "string",
-          "enum": ["LOWER_RISK", "UNCERTAIN", "HIGH_RISK", "CONFIRMED_THREAT"],
-          "description": "Latest caller risk category."
-        },
-        "lastScore": {
-          "type": "number",
-          "description": "Latest calibrated caller risk score (0.0-1.0)."
-        },
-        "lastAction": {
-          "type": "string",
-          "enum": ["ALLOWED", "WARNED", "QUARANTINED", "BLOCKED"],
-          "description": "Latest CallScreeningService action."
-        },
-        "stirShakenStatus": {
-          "type": "integer",
-          "description": "Carrier STIR/SHAKEN verification code (-1, 0, or 1)."
-        },
-        "reportCount": {
-          "type": "integer",
-          "description": "Observed risky event count (>= 0)."
-        },
-        "whitelisted": {
-          "type": "boolean",
-          "description": "Whether user trusted this caller."
-        },
-        "blacklisted": {
-          "type": "boolean",
-          "description": "Whether user blocked this caller."
-        },
-        "lastReason": {
-          "type": "string",
-          "description": "Summary reason string (0-200 chars)."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp (FieldValue.serverTimestamp()) when created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp (FieldValue.serverTimestamp()) when updated."
-        }
+        "userId": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "riskCategory": { "type": "string", "enum": ["LOWER_RISK", "UNCERTAIN", "HIGH_RISK", "CONFIRMED_THREAT"] },
+        "lastScore": { "type": "number" },
+        "lastAction": { "type": "string", "enum": ["ALLOWED", "WARNED", "QUARANTINED", "BLOCKED"] },
+        "stirShakenStatus": { "type": "integer" },
+        "reportCount": { "type": "integer" },
+        "whitelisted": { "type": "boolean" },
+        "blacklisted": { "type": "boolean" },
+        "lastReason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "phoneNumber",
-        "riskCategory",
-        "lastScore",
-        "lastAction",
-        "stirShakenStatus",
-        "reportCount",
-        "whitelisted",
-        "blacklisted",
-        "lastReason",
-        "createdAt",
-        "updatedAt"
+        "userId", "phoneNumber", "riskCategory", "lastScore", "lastAction",
+        "stirShakenStatus", "reportCount", "whitelisted", "blacklisted",
+        "lastReason", "createdAt", "updatedAt"
+      ]
+    },
+    "CloudSmsMessage": {
+      "title": "CloudSmsMessage",
+      "description": "Redacted SMS assessment metadata synced to the authenticated user's Firestore subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recordId": { "type": "integer" },
+        "sender": { "type": "string" },
+        "redactedBody": { "type": "string" },
+        "riskCategory": { "type": "string", "enum": ["LOWER_RISK", "UNCERTAIN", "HIGH_RISK", "CONFIRMED_THREAT"] },
+        "calibratedScore": { "type": "number" },
+        "protectionAction": { "type": "string", "enum": ["ALLOWED", "WARNED", "QUARANTINED", "BLOCKED"] },
+        "indicators": { "type": "array" },
+        "quarantined": { "type": "boolean" },
+        "receivedAtMillis": { "type": "integer" },
+        "scanHistoryId": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "recordId", "sender", "redactedBody", "riskCategory",
+        "calibratedScore", "protectionAction", "indicators", "quarantined",
+        "receivedAtMillis", "scanHistoryId", "createdAt", "updatedAt"
+      ]
+    },
+    "CloudMediaFinding": {
+      "title": "CloudMediaFinding",
+      "description": "Privacy-safe media/gallery finding metadata (never raw image bytes) stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recordId": { "type": "integer" },
+        "sha256Hash": { "type": "string" },
+        "contentUri": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sourceType": { "type": "string" },
+        "isScreenshot": { "type": "boolean" },
+        "classification": { "type": "string", "enum": ["SAFE", "SUSPICIOUS", "DANGEROUS", "UNKNOWN"] },
+        "category": { "type": "string" },
+        "riskScore": { "type": "number" },
+        "redactedPreview": { "type": "string" },
+        "detectedUrls": { "type": "array" },
+        "detectedPhoneNumbers": { "type": "array" },
+        "detectedUpiIds": { "type": "array" },
+        "qrSummaryLines": { "type": "array" },
+        "indicators": { "type": "array" },
+        "explanation": { "type": "string" },
+        "recommendedAction": { "type": "string" },
+        "reviewStatus": { "type": "string", "enum": ["PENDING_REVIEW", "REVIEWED", "FALSE_POSITIVE_IGNORED"] },
+        "sizeBytes": { "type": "integer" },
+        "scannedAtMillis": { "type": "integer" },
+        "scanHistoryId": { "type": "integer" },
+        "apkSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "recordId", "sha256Hash", "contentUri", "fileName", "mimeType",
+        "sourceType", "isScreenshot", "classification", "category", "riskScore",
+        "redactedPreview", "detectedUrls", "detectedPhoneNumbers", "detectedUpiIds",
+        "qrSummaryLines", "indicators", "explanation", "recommendedAction",
+        "reviewStatus", "sizeBytes", "scannedAtMillis", "scanHistoryId",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CloudImageThreatReport": {
+      "title": "CloudImageThreatReport",
+      "description": "Image Threat & Steganography forensic report metadata (never raw image bytes).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recordId": { "type": "integer" },
+        "sha256Hash": { "type": "string" },
+        "contentUri": { "type": "string" },
+        "fileName": { "type": "string" },
+        "declaredMime": { "type": "string" },
+        "detectedMagicMime": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "sourceMode": { "type": "string" },
+        "riskLevel": { "type": "string", "enum": ["LOW_RISK", "INCONCLUSIVE", "MEDIUM_RISK", "HIGH_RISK"] },
+        "calibratedScore": { "type": "number" },
+        "mlProbability": { "type": "number" },
+        "modelVersion": { "type": "string" },
+        "modelAlgorithm": { "type": "string" },
+        "summary": { "type": "string" },
+        "recommendations": { "type": "array" },
+        "findingsJson": { "type": "string" },
+        "globalEntropyBits": { "type": "number" },
+        "tailEntropyBits": { "type": "number" },
+        "trailingBytes": { "type": "integer" },
+        "trailingRatio": { "type": "number" },
+        "lsbChiSquareScore": { "type": "number" },
+        "lsbOneRatio": { "type": "number" },
+        "metadataAnomalyScore": { "type": "number" },
+        "embeddedPayloadHits": { "type": "integer" },
+        "signatureMatch": { "type": "boolean" },
+        "isQuarantined": { "type": "boolean" },
+        "warningAcknowledged": { "type": "boolean" },
+        "quarantineReason": { "type": "string" },
+        "scannedAtMillis": { "type": "integer" },
+        "scanHistoryId": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "recordId", "sha256Hash", "contentUri", "fileName",
+        "declaredMime", "detectedMagicMime", "sizeBytes", "sourceMode",
+        "riskLevel", "calibratedScore", "mlProbability", "modelVersion",
+        "modelAlgorithm", "summary", "recommendations", "findingsJson",
+        "globalEntropyBits", "tailEntropyBits", "trailingBytes", "trailingRatio",
+        "lsbChiSquareScore", "lsbOneRatio", "metadataAnomalyScore",
+        "embeddedPayloadHits", "signatureMatch", "isQuarantined",
+        "warningAcknowledged", "scannedAtMillis", "scanHistoryId",
+        "createdAt", "updatedAt"
       ]
     }
   },
   "firestore": {
     "/users/{userId}": {
-      "schema": {
-        "$ref": "#/entities/UserProfile"
-      },
-      "description": "Per-user protection configuration and profile isolated to the authenticated Google user."
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user protection preferences and profile isolated to the authenticated Google user."
     },
     "/users/{userId}/scans/{scanId}": {
-      "schema": {
-        "$ref": "#/entities/CloudScanRecord"
-      },
+      "schema": { "$ref": "#/entities/CloudScanRecord" },
       "description": "Per-user subcollection of privacy-redacted ML scan results and quarantine states."
     },
     "/users/{userId}/callers/{callerId}": {
-      "schema": {
-        "$ref": "#/entities/CloudCallerRule"
-      },
+      "schema": { "$ref": "#/entities/CloudCallerRule" },
       "description": "Per-user subcollection of caller screening reputation and allow/block overrides."
+    },
+    "/users/{userId}/smsMessages/{smsId}": {
+      "schema": { "$ref": "#/entities/CloudSmsMessage" },
+      "description": "Per-user subcollection of redacted SMS security assessments."
+    },
+    "/users/{userId}/mediaFindings/{findingId}": {
+      "schema": { "$ref": "#/entities/CloudMediaFinding" },
+      "description": "Per-user subcollection of gallery/media threat metadata (no raw image bytes)."
+    },
+    "/users/{userId}/imageThreatReports/{reportId}": {
+      "schema": { "$ref": "#/entities/CloudImageThreatReport" },
+      "description": "Per-user subcollection of Image Threat & Steganography forensic reports (no raw image bytes)."
     }
   }
 }

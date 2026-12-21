@@ -1,75 +1,127 @@
 package com.example.data.repository
 
 import android.util.Base64
-import com.example.data.local.CallerRiskDao
-import com.example.data.local.CallerRiskEntity
-import com.example.data.local.ImageThreatReportDao
-import com.example.data.local.ProtectionPreferences
-import com.example.data.local.ScanHistoryDao
-import com.example.data.local.ScanHistoryEntity
-import com.example.data.local.SmsMessageDao
-import com.example.data.local.SmsMessageEntity
-import com.example.data.local.UserProtectionSettings
-import com.example.data.remote.BackendAnalyzeRequest
+import com.example.data.remote.CloudSettingsStore
 import com.example.data.remote.CloudSyncRepository
 import com.example.data.remote.NetworkClientFactory
 import com.example.domain.model.AssessmentResult
 import com.example.domain.model.CallerCheckInput
-import com.example.domain.model.DetectionModule
+import com.example.domain.model.CallerRiskRecord
+import com.example.domain.model.CloudIdGenerator
 import com.example.domain.model.GmailMessageSummary
 import com.example.domain.model.ModelMetricsSnapshot
 import com.example.domain.model.ProtectionAction
 import com.example.domain.model.RiskCategory
 import com.example.domain.model.SensitivityMode
+import com.example.domain.model.SmsMessageRecord
+import com.example.domain.model.UserProtectionSettings
 import com.example.engine.ProtectionEngine
 import com.example.ml.OnDeviceMlEngine
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 
+/**
+ * Firestore-backed repository for all ShieldGuard scan history, SMS records, caller rules,
+ * and protection settings. Uses zero local database storage (no Room / no DataStore).
+ */
 class ShieldGuardRepository(
     private val mlEngine: OnDeviceMlEngine,
     private val protectionEngine: ProtectionEngine,
-    private val scanHistoryDao: ScanHistoryDao,
-    private val smsMessageDao: SmsMessageDao,
-    private val callerRiskDao: CallerRiskDao,
-    private val preferences: ProtectionPreferences,
-    private val cloudSync: CloudSyncRepository? = null,
-    private val imageThreatReportDao: ImageThreatReportDao? = null
+    private val settingsStore: CloudSettingsStore,
+    private val cloudSyncProvider: () -> CloudSyncRepository?
 ) {
     private val _cloudSyncError = MutableStateFlow<String?>(null)
     val cloudSyncError: StateFlow<String?> = _cloudSyncError.asStateFlow()
 
+    private val _scanHistory = MutableStateFlow<List<AssessmentResult>>(emptyList())
+    val scanHistoryFlow: Flow<List<AssessmentResult>> = _scanHistory.asStateFlow()
+
+    val quarantinedFlow: Flow<List<AssessmentResult>> = _scanHistory.map { list ->
+        list.filter { it.isQuarantined }
+    }
+
+    private val _smsInbox = MutableStateFlow<List<SmsMessageRecord>>(emptyList())
+    val smsInboxFlow: Flow<List<SmsMessageRecord>> = _smsInbox.asStateFlow()
+
+    private val _callerRisks = MutableStateFlow<List<CallerRiskRecord>>(emptyList())
+    val callerRisksFlow: Flow<List<CallerRiskRecord>> = _callerRisks.asStateFlow()
+
+    val settingsFlow: Flow<UserProtectionSettings> = settingsStore.settingsFlow
+
+    val modelMetrics: List<ModelMetricsSnapshot> = mlEngine.evaluationSnapshots
+
+    private var onImageThreatRestore: (suspend (Long) -> Unit)? = null
+    private var onImageThreatDeleteByScanId: (suspend (Long) -> Unit)? = null
+    private var onImageThreatClearAll: (suspend () -> Unit)? = null
+
+    fun bindImageThreatCallbacks(
+        onRestoreByScanId: suspend (Long) -> Unit,
+        onDeleteByScanId: suspend (Long) -> Unit,
+        onClearAll: suspend () -> Unit
+    ) {
+        onImageThreatRestore = onRestoreByScanId
+        onImageThreatDeleteByScanId = onDeleteByScanId
+        onImageThreatClearAll = onClearAll
+    }
+
     fun clearCloudSyncError() {
         _cloudSyncError.value = null
     }
-    val settingsFlow: Flow<UserProtectionSettings> = preferences.settingsFlow
 
-    val scanHistoryFlow: Flow<List<AssessmentResult>> = scanHistoryDao.observeAll().map { list ->
-        list.map { it.toDomain() }
+    fun applyRemoteScans(remote: List<AssessmentResult>) {
+        _scanHistory.value = remote.sortedByDescending { it.timestampMillis }
     }
 
-    val quarantinedFlow: Flow<List<AssessmentResult>> = scanHistoryDao.observeQuarantined().map { list ->
-        list.map { it.toDomain() }
+    fun applyRemoteSms(remote: List<SmsMessageRecord>) {
+        _smsInbox.value = remote.sortedByDescending { it.receivedAtMillis }
     }
 
-    val smsInboxFlow: Flow<List<SmsMessageEntity>> = smsMessageDao.observeAll()
+    fun applyRemoteCallers(remote: List<CallerRiskRecord>) {
+        _callerRisks.value = remote.sortedByDescending { it.updatedAtMillis }
+    }
 
-    val callerRisksFlow: Flow<List<CallerRiskEntity>> = callerRiskDao.observeAll()
+    fun resetOnSignOut() {
+        _scanHistory.value = emptyList()
+        _smsInbox.value = emptyList()
+        _callerRisks.value = emptyList()
+        settingsStore.resetOnSignOut()
+    }
 
-    val modelMetrics: List<ModelMetricsSnapshot> = mlEngine.evaluationSnapshots
+    /**
+     * Used by MediaSecurityEngine & ImageThreatRepository to record shared history items
+     * directly in memory + Cloud Firestore.
+     */
+    suspend fun upsertSharedHistory(result: AssessmentResult): Long {
+        val assignedId = if (result.id > 0L) result.id else CloudIdGenerator.nextId()
+        val saved = result.copy(id = assignedId)
+        _scanHistory.update { list ->
+            (list.filterNot { it.id == assignedId } + saved)
+                .sortedByDescending { it.timestampMillis }
+        }
+        syncIfSignedIn { saveScanRecord(saved) }
+        return assignedId
+    }
+
+    suspend fun deleteSharedHistoryById(id: Long) {
+        if (id <= 0L) return
+        _scanHistory.update { list -> list.filterNot { it.id == id } }
+        syncIfSignedIn { deleteScanRecord(id) }
+    }
+
+    suspend fun getAssessmentById(id: Long): AssessmentResult? =
+        _scanHistory.value.firstOrNull { it.id == id }
 
     suspend fun analyzeAndRecordSms(
         sender: String,
         body: String,
         isDefaultSmsRole: Boolean
     ): AssessmentResult {
-        val settings = preferences.settingsFlow.first()
+        val settings = settingsStore.settingsFlow.first()
         val result = protectionEngine.assessSms(
             sender = sender,
             body = body,
@@ -77,33 +129,35 @@ class ShieldGuardRepository(
             autoQuarantineEnabled = settings.autoQuarantineEnabled,
             isDefaultSmsRole = isDefaultSmsRole
         )
-        val insertedId = scanHistoryDao.insert(result.toEntity())
-        smsMessageDao.insert(
-            SmsMessageEntity(
-                sender = result.sourceLabel,
-                redactedBody = result.analyzedPreview,
-                riskCategory = result.riskCategory.name,
-                calibratedScore = result.calibratedScore,
-                protectionAction = result.protectionAction.name,
-                indicatorsJoined = result.indicators.joinToString("||"),
-                isQuarantined = result.isQuarantined,
-                receivedAtMillis = result.timestampMillis,
-                scanHistoryId = insertedId
-            )
+        val scanId = CloudIdGenerator.nextId()
+        val saved = result.copy(id = scanId)
+        _scanHistory.update { list -> (listOf(saved) + list).sortedByDescending { it.timestampMillis } }
+
+        val smsRecord = SmsMessageRecord(
+            id = CloudIdGenerator.nextId(),
+            sender = saved.sourceLabel,
+            redactedBody = saved.analyzedPreview,
+            riskCategory = saved.riskCategory.name,
+            calibratedScore = saved.calibratedScore,
+            protectionAction = saved.protectionAction.name,
+            indicatorsJoined = saved.indicators.joinToString("||"),
+            isQuarantined = saved.isQuarantined,
+            receivedAtMillis = saved.timestampMillis,
+            scanHistoryId = scanId
         )
-        val saved = result.copy(id = insertedId)
+        _smsInbox.update { list -> (listOf(smsRecord) + list).sortedByDescending { it.receivedAtMillis } }
+
         syncIfSignedIn { saveScanRecord(saved) }
-        syncToBackendIfEnabled(settings, "sms", sender, body)
+        syncIfSignedIn { saveSmsMessage(smsRecord) }
         return saved
     }
 
     suspend fun analyzeAndRecordUrl(rawUrl: String): AssessmentResult {
-        val settings = preferences.settingsFlow.first()
+        val settings = settingsStore.settingsFlow.first()
         val result = protectionEngine.assessUrl(rawUrl, settings.sensitivityMode)
-        val insertedId = scanHistoryDao.insert(result.toEntity())
-        val saved = result.copy(id = insertedId)
+        val saved = result.copy(id = CloudIdGenerator.nextId())
+        _scanHistory.update { list -> (listOf(saved) + list).sortedByDescending { it.timestampMillis } }
         syncIfSignedIn { saveScanRecord(saved) }
-        syncToBackendIfEnabled(settings, "url", result.sourceLabel, rawUrl)
         return saved
     }
 
@@ -112,12 +166,11 @@ class ShieldGuardRepository(
         subject: String,
         body: String
     ): AssessmentResult {
-        val settings = preferences.settingsFlow.first()
+        val settings = settingsStore.settingsFlow.first()
         val result = protectionEngine.assessEmail(sender, subject, body, settings.sensitivityMode)
-        val insertedId = scanHistoryDao.insert(result.toEntity())
-        val saved = result.copy(id = insertedId)
+        val saved = result.copy(id = CloudIdGenerator.nextId())
+        _scanHistory.update { list -> (listOf(saved) + list).sortedByDescending { it.timestampMillis } }
         syncIfSignedIn { saveScanRecord(saved) }
-        syncToBackendIfEnabled(settings, "email", sender, body, subject)
         return saved
     }
 
@@ -125,18 +178,18 @@ class ShieldGuardRepository(
         callerLabel: String,
         transcript: String
     ): AssessmentResult {
-        val settings = preferences.settingsFlow.first()
+        val settings = settingsStore.settingsFlow.first()
         val result = protectionEngine.assessTranscript(callerLabel, transcript, settings.sensitivityMode)
-        val insertedId = scanHistoryDao.insert(result.toEntity())
-        val saved = result.copy(id = insertedId)
+        val saved = result.copy(id = CloudIdGenerator.nextId())
+        _scanHistory.update { list -> (listOf(saved) + list).sortedByDescending { it.timestampMillis } }
         syncIfSignedIn { saveScanRecord(saved) }
-        syncToBackendIfEnabled(settings, "call", callerLabel, transcript)
         return saved
     }
 
     suspend fun screenAndRecordCaller(input: CallerCheckInput): AssessmentResult {
-        val settings = preferences.settingsFlow.first()
-        val existing = callerRiskDao.getByNumber(input.phoneNumber.trim())
+        val settings = settingsStore.settingsFlow.first()
+        val trimmedNumber = input.phoneNumber.trim()
+        val existing = _callerRisks.value.firstOrNull { it.phoneNumber == trimmedNumber }
         val result = protectionEngine.assessIncomingCaller(
             input = input,
             knownThreatReports = existing?.reportCount ?: 0,
@@ -144,30 +197,34 @@ class ShieldGuardRepository(
             userBlacklisted = existing?.isBlacklisted == true,
             autoBlockConfirmed = settings.autoBlockConfirmedCalls
         )
-        val insertedId = scanHistoryDao.insert(result.toEntity())
-        val isRisky = result.riskCategory == RiskCategory.HIGH_RISK || result.riskCategory == RiskCategory.CONFIRMED_THREAT
-        val callerEntity = CallerRiskEntity(
-            phoneNumber = result.sourceLabel,
-            riskCategory = result.riskCategory.name,
-            lastScore = result.calibratedScore,
-            lastAction = result.protectionAction.name,
+        val saved = result.copy(id = CloudIdGenerator.nextId())
+        _scanHistory.update { list -> (listOf(saved) + list).sortedByDescending { it.timestampMillis } }
+
+        val isRisky = saved.riskCategory == RiskCategory.HIGH_RISK || saved.riskCategory == RiskCategory.CONFIRMED_THREAT
+        val callerRecord = CallerRiskRecord(
+            phoneNumber = saved.sourceLabel,
+            riskCategory = saved.riskCategory.name,
+            lastScore = saved.calibratedScore,
+            lastAction = saved.protectionAction.name,
             stirShakenStatus = input.stirShakenStatus,
             reportCount = (existing?.reportCount ?: 0) + if (isRisky) 1 else 0,
             isWhitelisted = existing?.isWhitelisted ?: false,
-            isBlacklisted = existing?.isBlacklisted ?: (result.protectionAction == ProtectionAction.BLOCKED),
-            lastReason = result.indicators.firstOrNull().orEmpty(),
-            updatedAtMillis = result.timestampMillis
+            isBlacklisted = existing?.isBlacklisted ?: (saved.protectionAction == ProtectionAction.BLOCKED),
+            lastReason = saved.indicators.firstOrNull().orEmpty(),
+            updatedAtMillis = saved.timestampMillis
         )
-        callerRiskDao.upsert(callerEntity)
-        val saved = result.copy(id = insertedId)
+        _callerRisks.update { list ->
+            (list.filterNot { it.phoneNumber == callerRecord.phoneNumber } + callerRecord)
+                .sortedByDescending { it.updatedAtMillis }
+        }
         syncIfSignedIn { saveScanRecord(saved) }
-        syncIfSignedIn { upsertCallerRule(callerEntity) }
+        syncIfSignedIn { upsertCallerRule(callerRecord) }
         return saved
     }
 
     suspend fun setCallerOverride(phoneNumber: String, whitelist: Boolean, blacklist: Boolean) {
-        val existing = callerRiskDao.getByNumber(phoneNumber)
-        val callerEntity = CallerRiskEntity(
+        val existing = _callerRisks.value.firstOrNull { it.phoneNumber == phoneNumber }
+        val callerRecord = CallerRiskRecord(
             phoneNumber = phoneNumber,
             riskCategory = if (blacklist) RiskCategory.CONFIRMED_THREAT.name else RiskCategory.LOWER_RISK.name,
             lastScore = if (blacklist) 0.98 else 0.02,
@@ -179,104 +236,92 @@ class ShieldGuardRepository(
             lastReason = if (blacklist) "User blocked caller" else "User trusted caller",
             updatedAtMillis = System.currentTimeMillis()
         )
-        callerRiskDao.upsert(callerEntity)
-        syncIfSignedIn { upsertCallerRule(callerEntity) }
+        _callerRisks.update { list ->
+            (list.filterNot { it.phoneNumber == phoneNumber } + callerRecord)
+                .sortedByDescending { it.updatedAtMillis }
+        }
+        syncIfSignedIn { upsertCallerRule(callerRecord) }
     }
 
     suspend fun deleteCallerRecord(phoneNumber: String) {
-        callerRiskDao.deleteByNumber(phoneNumber)
+        _callerRisks.update { list -> list.filterNot { it.phoneNumber == phoneNumber } }
         syncIfSignedIn { deleteCallerRule(phoneNumber) }
     }
 
-    suspend fun getAssessmentById(id: Long): AssessmentResult? = scanHistoryDao.getById(id)?.toDomain()
-
     suspend fun restoreQuarantinedItem(id: Long) {
-        scanHistoryDao.restoreFromQuarantine(
-            id = id,
-            newAction = ProtectionAction.ALLOWED.name,
-            feedback = "Marked legitimate by user"
-        )
-        smsMessageDao.restoreByScanId(id)
-        imageThreatReportDao?.restoreByScanHistoryId(id)
+        _scanHistory.update { list ->
+            list.map { item ->
+                if (item.id == id) {
+                    item.copy(
+                        isQuarantined = false,
+                        protectionAction = ProtectionAction.ALLOWED,
+                        userFeedback = "Marked legitimate by user"
+                    )
+                } else item
+            }
+        }
+        val affectedSms = _smsInbox.value.filter { it.scanHistoryId == id }
+        _smsInbox.update { list ->
+            list.map { sms ->
+                if (sms.scanHistoryId == id) {
+                    sms.copy(isQuarantined = false, protectionAction = ProtectionAction.ALLOWED.name)
+                } else sms
+            }
+        }
+        onImageThreatRestore?.invoke(id)
         syncIfSignedIn { restoreQuarantinedScan(id) }
+        affectedSms.forEach { sms -> syncIfSignedIn { restoreSmsMessage(sms.id) } }
     }
 
     suspend fun deleteHistoryItem(id: Long) {
-        scanHistoryDao.deleteById(id)
-        smsMessageDao.deleteByScanId(id)
-        imageThreatReportDao?.deleteByScanHistoryId(id)
+        _scanHistory.update { list -> list.filterNot { it.id == id } }
+        val removedSms = _smsInbox.value.filter { it.scanHistoryId == id }
+        _smsInbox.update { list -> list.filterNot { it.scanHistoryId == id } }
+        onImageThreatDeleteByScanId?.invoke(id)
         syncIfSignedIn { deleteScanRecord(id) }
+        removedSms.forEach { sms -> syncIfSignedIn { deleteSmsMessage(sms.id) } }
     }
 
-    suspend fun deleteSmsMessage(smsId: Long) = smsMessageDao.deleteById(smsId)
+    suspend fun deleteSmsMessage(smsId: Long) {
+        _smsInbox.update { list -> list.filterNot { it.id == smsId } }
+        syncIfSignedIn { deleteSmsMessage(smsId) }
+    }
 
     suspend fun clearAllHistory() {
-        scanHistoryDao.clearAll()
-        smsMessageDao.clearAll()
-        imageThreatReportDao?.clearAll()
+        _scanHistory.value = emptyList()
+        _smsInbox.value = emptyList()
+        onImageThreatClearAll?.invoke()
         syncIfSignedIn { clearAllUserScans() }
     }
 
     suspend fun submitFeedback(id: Long, feedback: String) {
-        scanHistoryDao.updateFeedback(id, feedback)
+        _scanHistory.update { list ->
+            list.map { if (it.id == id) it.copy(userFeedback = feedback) else it }
+        }
         syncIfSignedIn { updateScanFeedback(id, feedback) }
     }
 
-    suspend fun completeOnboarding() = preferences.setOnboardingCompleted(true)
-    suspend fun setDarkTheme(enabled: Boolean) = preferences.setDarkTheme(enabled)
-    suspend fun setModuleEnabled(module: String, enabled: Boolean) = preferences.setModuleEnabled(module, enabled)
-    suspend fun setAutoQuarantine(enabled: Boolean) {
-        preferences.setAutoQuarantine(enabled)
-        syncProfileSettings()
-    }
-    suspend fun setAutoBlockConfirmedCalls(enabled: Boolean) {
-        preferences.setAutoBlockConfirmedCalls(enabled)
-        syncProfileSettings()
-    }
-    suspend fun setRedactSensitive(enabled: Boolean) {
-        preferences.setRedactSensitive(enabled)
-        syncProfileSettings()
-    }
-    suspend fun setSensitivityMode(mode: SensitivityMode) {
-        preferences.setSensitivityMode(mode)
-        syncProfileSettings()
-    }
-    suspend fun updateBackendConfig(enabled: Boolean, url: String) = preferences.updateBackendConfig(enabled, url)
-    suspend fun saveOAuthVerifier(verifier: String) = preferences.saveOAuthVerifier(verifier)
-    suspend fun revokeGmailAccess() = preferences.clearGmailSession()
-
-    private suspend fun syncProfileSettings() {
-        val updated = preferences.settingsFlow.first()
-        syncIfSignedIn { syncUserProfile(updated) }
-    }
+    suspend fun completeOnboarding() = settingsStore.setOnboardingCompleted(true)
+    suspend fun setDarkTheme(enabled: Boolean) = settingsStore.setDarkTheme(enabled)
+    suspend fun setModuleEnabled(module: String, enabled: Boolean) = settingsStore.setModuleEnabled(module, enabled)
+    suspend fun setAutoQuarantine(enabled: Boolean) = settingsStore.setAutoQuarantine(enabled)
+    suspend fun setAutoBlockConfirmedCalls(enabled: Boolean) = settingsStore.setAutoBlockConfirmedCalls(enabled)
+    suspend fun setRedactSensitive(enabled: Boolean) = settingsStore.setRedactSensitive(enabled)
+    suspend fun setSensitivityMode(mode: SensitivityMode) = settingsStore.setSensitivityMode(mode)
+    fun saveOAuthVerifier(verifier: String) = settingsStore.saveOAuthVerifier(verifier)
+    suspend fun revokeGmailAccess() = settingsStore.clearGmailSession()
 
     private suspend fun syncIfSignedIn(action: suspend CloudSyncRepository.() -> Result<Unit>) {
-        val sync = cloudSync ?: return
-        val signedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
-        if (!signedIn) return
+        val sync = cloudSyncProvider() ?: return
+        if (!sync.isSignedIn()) return
         val result = sync.action()
         result.onFailure { err ->
-            _cloudSyncError.value = err.localizedMessage ?: "Cloud sync failed"
-        }
-    }
-
-    suspend fun checkBackendHealth(baseUrl: String): Result<String> {
-        val api = NetworkClientFactory.createBackendApi(baseUrl)
-            ?: return Result.failure(IllegalArgumentException("Use https:// (or local emulator 10.0.2.2) URL"))
-        return runCatching {
-            val resp = api.getHealth()
-            val b = resp.body()
-            if (resp.isSuccessful && b != null) {
-                "Connected: ${b.status} • ${b.models_loaded} models • DB: ${b.database}"
-            } else {
-                throw IllegalStateException("Server responded HTTP ${resp.code()}")
-            }
+            _cloudSyncError.value = err.localizedMessage ?: "Firebase sync failed"
         }
     }
 
     suspend fun completeGmailOAuth(clientId: String, code: String, redirectUri: String): Result<String> {
-        val settings = preferences.settingsFlow.first()
-        val verifier = settings.gmailOAuthCodeVerifier
+        val verifier = settingsStore.currentSettings.gmailOAuthCodeVerifier
         if (verifier.isBlank()) {
             return Result.failure(IllegalStateException("Missing PKCE verifier; restart Gmail sign-in."))
         }
@@ -291,20 +336,19 @@ class ShieldGuardRepository(
                 ?: throw IllegalStateException("OAuth token exchange failed (${tokenResp.code()})")
             val profileResp = NetworkClientFactory.gmailRestApi.getProfile("Bearer $accessToken")
             val email = profileResp.body()?.emailAddress ?: "Authorized Gmail User"
-            preferences.saveGmailSession(accessToken, email)
+            settingsStore.saveGmailSession(accessToken, email)
             email
         }
     }
 
     suspend fun fetchRecentGmailMessages(): Result<List<GmailMessageSummary>> {
-        val settings = preferences.settingsFlow.first()
-        val token = settings.gmailAccessToken
+        val token = settingsStore.currentSettings.gmailAccessToken
         if (token.isBlank()) return Result.failure(IllegalStateException("Gmail not connected"))
         val bearer = "Bearer $token"
         return runCatching {
             val listResp = NetworkClientFactory.gmailRestApi.listMessages(bearer, maxResults = 8)
             if (!listResp.isSuccessful) {
-                if (listResp.code() == 401) preferences.clearGmailSession()
+                if (listResp.code() == 401) settingsStore.clearGmailSession()
                 throw IllegalStateException("Gmail API HTTP ${listResp.code()}")
             }
             val refs = listResp.body()?.messages.orEmpty()
@@ -333,60 +377,4 @@ class ShieldGuardRepository(
             String(bytes, Charsets.UTF_8)
         }.getOrDefault("")
     }
-
-    private suspend fun syncToBackendIfEnabled(
-        settings: UserProtectionSettings,
-        endpoint: String,
-        source: String,
-        content: String,
-        subject: String? = null
-    ) {
-        if (!settings.backendSyncEnabled || settings.backendBaseUrl.isBlank()) return
-        val api = NetworkClientFactory.createBackendApi(settings.backendBaseUrl) ?: return
-        val req = BackendAnalyzeRequest(source = source, content = content, subject = subject)
-        runCatching {
-            when (endpoint) {
-                "sms" -> api.analyzeSms(req)
-                "url" -> api.analyzeUrl(req)
-                "email" -> api.analyzeEmail(req)
-                "call" -> api.analyzeCall(req)
-            }
-        }
-    }
-
-    private fun AssessmentResult.toEntity() = ScanHistoryEntity(
-        id = id,
-        module = module.name,
-        sourceLabel = sourceLabel,
-        analyzedPreview = analyzedPreview,
-        predictionLabel = predictionLabel,
-        calibratedScore = calibratedScore,
-        riskCategory = riskCategory.name,
-        protectionAction = protectionAction.name,
-        modelVersion = modelVersion,
-        modelAlgorithm = modelAlgorithm,
-        indicatorsJoined = indicators.joinToString("||"),
-        recommendationsJoined = recommendations.joinToString("||"),
-        timestampMillis = timestampMillis,
-        isQuarantined = isQuarantined,
-        userFeedback = userFeedback
-    )
-
-    private fun ScanHistoryEntity.toDomain() = AssessmentResult(
-        id = id,
-        module = runCatching { DetectionModule.valueOf(module) }.getOrDefault(DetectionModule.SMS),
-        sourceLabel = sourceLabel,
-        analyzedPreview = analyzedPreview,
-        predictionLabel = predictionLabel,
-        calibratedScore = calibratedScore,
-        riskCategory = runCatching { RiskCategory.valueOf(riskCategory) }.getOrDefault(RiskCategory.UNCERTAIN),
-        protectionAction = runCatching { ProtectionAction.valueOf(protectionAction) }.getOrDefault(ProtectionAction.WARNED),
-        modelVersion = modelVersion,
-        modelAlgorithm = modelAlgorithm,
-        indicators = indicatorsJoined.split("||").filter { it.isNotBlank() },
-        recommendations = recommendationsJoined.split("||").filter { it.isNotBlank() },
-        timestampMillis = timestampMillis,
-        isQuarantined = isQuarantined,
-        userFeedback = userFeedback
-    )
 }

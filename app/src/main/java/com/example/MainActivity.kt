@@ -51,7 +51,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.core.AntiCrashGuard
 import com.example.core.FirebaseAvailability
-import com.example.data.local.UserProtectionSettings
+import com.example.domain.model.UserProtectionSettings
 import com.example.ui.ImageThreatViewModel
 import com.example.ui.MediaSecurityViewModel
 import com.example.ui.ShieldGuardViewModel
@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val app = application as ShieldGuardApp
-            val settings by app.preferences.settingsFlow.collectAsStateWithLifecycle(
+            val settings by app.settingsStore.settingsFlow.collectAsStateWithLifecycle(
                 initialValue = UserProtectionSettings()
             )
             ShieldGuardTheme(darkTheme = settings.darkThemeEnabled) {
@@ -296,7 +296,10 @@ private fun ShieldGuardAuthGate(
                         ShieldGuardViewModel(
                             repository = application.repository,
                             cloudSync = application.cloudSyncRepository,
-                            currentUserId = uid
+                            currentUserId = uid,
+                            settingsStore = application.settingsStore,
+                            mediaSecurityEngine = application.mediaSecurityEngine,
+                            imageThreatRepository = application.imageThreatRepository
                         )
                     }
                 }
@@ -308,7 +311,7 @@ private fun ShieldGuardAuthGate(
                         val application = checkNotNull(this[APPLICATION_KEY]) as ShieldGuardApp
                         MediaSecurityViewModel(
                             mediaEngine = application.mediaSecurityEngine,
-                            preferences = application.preferences
+                            settingsStore = application.settingsStore
                         )
                     }
                 }
@@ -320,7 +323,7 @@ private fun ShieldGuardAuthGate(
                         val application = checkNotNull(this[APPLICATION_KEY]) as ShieldGuardApp
                         ImageThreatViewModel(
                             repository = application.imageThreatRepository,
-                            preferences = application.preferences
+                            settingsStore = application.settingsStore
                         )
                     }
                 }
@@ -350,6 +353,7 @@ private fun ShieldGuardAuthGate(
                 imageThreatViewModel = imageThreatViewModel,
                 accountLabel = accountLabel,
                 onSignOut = {
+                    app.clearSessionDataOnSignOut()
                     val manager = credentialManager
                     if (manager != null) {
                         signOut(
@@ -720,8 +724,6 @@ private fun ShieldGuardRoot(
                         onSetAutoBlockCalls = viewModel::setAutoBlockCalls,
                         onSetRedactSensitive = viewModel::setRedactSensitive,
                         onSetDarkTheme = viewModel::setDarkTheme,
-                        onUpdateBackendConfig = viewModel::updateBackendConfig,
-                        onTestBackend = viewModel::testBackendConnection,
                         onNavigate = { route -> navController.navigate(route) }
                     )
                 }

@@ -8,9 +8,11 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -26,11 +28,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,13 +38,14 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -79,11 +81,21 @@ import com.example.ui.components.MediaResultDetailCard
 import com.example.ui.components.MediaThumbnail
 import com.example.ui.components.ShieldTopBar
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.mediaRiskColor
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.RiskConfirmed
 import com.example.ui.theme.RiskHigh
 import com.example.ui.theme.RiskSafe
 import com.example.ui.theme.RiskUncertain
+
+private enum class GalleryFilterMode(val label: String) {
+    FLAGGED("Flagged"),
+    DANGEROUS("Dangerous"),
+    SUSPICIOUS("Suspicious"),
+    ALL("All"),
+    SAFE("Safe"),
+    UNKNOWN("Unknown")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -101,7 +113,8 @@ fun GallerySecurityScreen(
     val pendingQueueCount by viewModel.pendingQueueCount.collectAsStateWithLifecycle()
 
     var accessLevel by remember { mutableStateOf(GalleryMediaStoreHelper.checkGalleryAccessLevel(context)) }
-    var activeFilter by remember { mutableStateOf<MediaRiskClassification?>(null) }
+    // Default to showing Dangerous & Suspicious images visually
+    var filterMode by remember { mutableStateOf(GalleryFilterMode.FLAGGED) }
     var previewUri by remember { mutableStateOf<String?>(null) }
     var confirmDeleteTarget by remember { mutableStateOf<MediaAssessmentResult?>(null) }
     var pendingDeleteUri by remember { mutableStateOf<String?>(null) }
@@ -141,15 +154,35 @@ fun GallerySecurityScreen(
         }
     }
 
-    val filteredFindings = remember(findings, activeFilter) {
-        if (activeFilter == null) findings
-        else findings.filter { it.classification == activeFilter }
+    val flaggedCount = remember(findings) {
+        findings.count {
+            it.classification == MediaRiskClassification.DANGEROUS ||
+                it.classification == MediaRiskClassification.SUSPICIOUS
+        }
     }
+
+    val filteredFindings = remember(findings, filterMode) {
+        when (filterMode) {
+            GalleryFilterMode.FLAGGED -> findings.filter {
+                it.classification == MediaRiskClassification.DANGEROUS ||
+                    it.classification == MediaRiskClassification.SUSPICIOUS
+            }.sortedByDescending { it.riskScore }
+            GalleryFilterMode.DANGEROUS -> findings.filter { it.classification == MediaRiskClassification.DANGEROUS }
+                .sortedByDescending { it.riskScore }
+            GalleryFilterMode.SUSPICIOUS -> findings.filter { it.classification == MediaRiskClassification.SUSPICIOUS }
+                .sortedByDescending { it.riskScore }
+            GalleryFilterMode.SAFE -> findings.filter { it.classification == MediaRiskClassification.SAFE }
+            GalleryFilterMode.UNKNOWN -> findings.filter { it.classification == MediaRiskClassification.UNKNOWN }
+            GalleryFilterMode.ALL -> findings
+        }
+    }
+
+    val pairedRows = remember(filteredFindings) { filteredFindings.chunked(2) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ShieldTopBar(
             title = "Gallery Security Scanner",
-            subtitle = "Screenshots, WhatsApp media & gallery OCR",
+            subtitle = "Visual review of flagged & suspicious images",
             onBack = onBack
         )
 
@@ -163,7 +196,7 @@ fun GallerySecurityScreen(
                 val (bannerTitle, bannerBody, bannerAccent) = when (accessLevel) {
                     GalleryAccessLevel.FULL_ACCESS -> Triple(
                         "Gallery Access Active",
-                        "ShieldGuard can inspect accessible MediaStore images and screenshots locally. Private app storage remains isolated by Android.",
+                        "Flagged dangerous and suspicious images are displayed visually below instead of file names.",
                         RiskSafe
                     )
                     GalleryAccessLevel.PARTIAL_SELECTED_ONLY -> Triple(
@@ -173,7 +206,7 @@ fun GallerySecurityScreen(
                     )
                     GalleryAccessLevel.NONE -> Triple(
                         "Media Permission Required for Full Gallery Scan",
-                        "Grant photo access for MediaStore scanning, or use the zero-permission Android Photo Picker below to scan specific images.",
+                        "Grant photo access for MediaStore scanning, or pick specific images with the zero-permission Android Photo Picker.",
                         CyanAccent
                     )
                 }
@@ -231,7 +264,7 @@ fun GallerySecurityScreen(
                     if (stats.unknownCount > 0 || stats.lastScanMillis > 0L) {
                         val lastLabel = if (stats.lastScanMillis > 0L) formatTimestamp(stats.lastScanMillis) else "Never"
                         Text(
-                            text = "Unknown/Unverified: ${stats.unknownCount} • Last scan: $lastLabel • Queued: $pendingQueueCount",
+                            text = "Unverified: ${stats.unknownCount} • Last scan: $lastLabel • Queued: $pendingQueueCount",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -296,7 +329,7 @@ fun GallerySecurityScreen(
                             } else 0f
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "${if (progress.isPaused) "Paused" else "Scanning"} ${progress.scannedCount}/${progress.totalCount}: ${progress.currentFileName}",
+                                    text = "${if (progress.isPaused) "Paused" else "Scanning"} image ${progress.scannedCount}/${progress.totalCount}",
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -351,7 +384,7 @@ fun GallerySecurityScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Background New-Media Monitoring", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Uses battery-constrained WorkManager (~every 6h). Android defers background tasks during Doze; duplicates are skipped via SHA-256.",
+                                "Uses battery-safe WorkManager (~every 6h). Duplicate images are skipped via SHA-256.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -366,11 +399,12 @@ fun GallerySecurityScreen(
                 }
             }
 
-            // Active detail card
+            // Active detail card (hides raw file name)
             selectedResult?.let { current ->
                 item {
                     MediaResultDetailCard(
                         result = current,
+                        showFileName = false,
                         onViewOriginal = if (current.contentUri.isNotBlank() && current.mimeType.startsWith("image/")) {
                             { previewUri = current.contentUri }
                         } else null,
@@ -392,26 +426,40 @@ fun GallerySecurityScreen(
                 }
             }
 
-            // Filter Chips
+            // Visual Grid Section Header + Filter Chips
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = activeFilter == null,
-                        onClick = { activeFilter = null },
-                        label = { Text("All (${findings.size})") }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (filterMode == GalleryFilterMode.FLAGGED) {
+                            "Dangerous & Suspicious Images ($flaggedCount)"
+                        } else {
+                            "${filterMode.label} Images (${filteredFindings.size})"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                    MediaRiskClassification.entries.forEach { cls ->
-                        val count = findings.count { it.classification == cls }
-                        FilterChip(
-                            selected = activeFilter == cls,
-                            onClick = { activeFilter = cls },
-                            label = { Text("${cls.label} ($count)") }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val counts = mapOf(
+                            GalleryFilterMode.FLAGGED to flaggedCount,
+                            GalleryFilterMode.DANGEROUS to findings.count { it.classification == MediaRiskClassification.DANGEROUS },
+                            GalleryFilterMode.SUSPICIOUS to findings.count { it.classification == MediaRiskClassification.SUSPICIOUS },
+                            GalleryFilterMode.ALL to findings.size,
+                            GalleryFilterMode.SAFE to findings.count { it.classification == MediaRiskClassification.SAFE },
+                            GalleryFilterMode.UNKNOWN to findings.count { it.classification == MediaRiskClassification.UNKNOWN }
                         )
+                        GalleryFilterMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = filterMode == mode,
+                                onClick = { filterMode = mode },
+                                label = { Text("${mode.label} (${counts[mode] ?: 0})") },
+                                modifier = Modifier.testTag("gallery_filter_${mode.name.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
@@ -423,13 +471,20 @@ fun GallerySecurityScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.height(6.dp))
-                            Text("No matching findings", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Run a scan or pick selected images to detect fake payment screenshots, suspicious QR codes, and scam patterns.",
+                                text = if (filterMode == GalleryFilterMode.FLAGGED) {
+                                    "No dangerous or suspicious images found"
+                                } else {
+                                    "No matching images"
+                                },
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Run a scan or pick selected images. Any dangerous or suspicious image will appear here visually.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -437,45 +492,28 @@ fun GallerySecurityScreen(
                     }
                 }
             } else {
-                items(filteredFindings, key = { it.id }) { item ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { viewModel.selectResult(item) }
-                            .testTag("gallery_finding_${item.id}"),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                // 2-column visual image cards showing actual image previews — NO raw file names
+                items(pairedRows, key = { row -> row.joinToString("_") { it.id.toString() } }) { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MediaThumbnail(
-                                uriString = item.contentUri,
-                                mimeType = item.mimeType,
-                                modifier = Modifier.size(52.dp)
+                        rowItems.forEach { item ->
+                            FlaggedGalleryImageCard(
+                                item = item,
+                                onSelect = { viewModel.selectResult(item) },
+                                onPreviewFull = {
+                                    if (item.contentUri.isNotBlank() && item.mimeType.startsWith("image/")) {
+                                        previewUri = item.contentUri
+                                    } else {
+                                        viewModel.selectResult(item)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.fileName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${item.category.displayName} • ${(item.riskScore * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "${item.reviewStatus.label} • ${formatTimestamp(item.scannedAtMillis)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            MediaClassificationBadge(item.classification)
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -491,13 +529,13 @@ fun GallerySecurityScreen(
         val hasMediaUri = target.contentUri.startsWith("content://")
         AlertDialog(
             onDismissRequest = { confirmDeleteTarget = null },
-            title = { Text("Delete Image or Record?") },
+            title = { Text("Delete Flagged Image?") },
             text = {
                 Text(
                     if (hasMediaUri) {
-                        "Choose whether to remove only the scan record or ask Android to permanently delete \"${target.fileName}\" from your gallery. ShieldGuard never deletes files silently."
+                        "Choose whether to remove only this cloud scan record or ask Android to permanently delete the image from your gallery. ShieldGuard never deletes files silently."
                     } else {
-                        "Remove the local scan record for \"${target.fileName}\"?"
+                        "Remove this scan record from Firebase?"
                     }
                 )
             },
@@ -551,6 +589,101 @@ fun GallerySecurityScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun FlaggedGalleryImageCard(
+    item: MediaAssessmentResult,
+    onSelect: () -> Unit,
+    onPreviewFull: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = mediaRiskColor(item.classification)
+    Card(
+        modifier = modifier
+            .clickable(onClick = onSelect)
+            .testTag("gallery_finding_${item.id}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.75f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+        ) {
+            MediaThumbnail(
+                uriString = item.contentUri,
+                mimeType = item.mimeType,
+                requestedSizePx = 480,
+                contentDescription = "${item.classification.label} image flagged for ${item.category.displayName}",
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Bottom dark gradient overlay for readable risk label without showing file name
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0xDD090D16))
+                        )
+                    )
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.category.displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Risk ${(item.riskScore * 100).toInt()}% • ${item.reviewStatus.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFE2E8F0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Risk classification badge top-left
+            MediaClassificationBadge(
+                classification = item.classification,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            )
+
+            // Quick full-image zoom button top-right (48.dp touch target)
+            IconButton(
+                onClick = onPreviewFull,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .testTag("gallery_zoom_${item.id}")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA090D16)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ZoomIn,
+                        contentDescription = "Preview full image",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

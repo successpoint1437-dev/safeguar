@@ -30,7 +30,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,17 +59,14 @@ fun ProtectionSettingsScreen(
     onSetAutoBlockCalls: (Boolean) -> Unit,
     onSetRedactSensitive: (Boolean) -> Unit,
     onSetDarkTheme: (Boolean) -> Unit,
-    onUpdateBackendConfig: (Boolean, String) -> Unit,
-    onTestBackend: (String) -> Unit,
     onNavigate: (String) -> Unit
 ) {
     val settings = uiState.settings
-    var backendUrlInput by remember(settings.backendBaseUrl) { mutableStateOf(settings.backendBaseUrl) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ShieldTopBar(
             title = "Protection Settings",
-            subtitle = "Policy, Privacy & Cloud Sync"
+            subtitle = "Policy, Privacy & Firebase Cloud Sync"
         )
 
         LazyColumn(
@@ -81,7 +77,7 @@ fun ProtectionSettingsScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Google Account & Cloud Sync", style = MaterialTheme.typography.titleMedium)
+                        Text("Google Account & Firebase Sync", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "Signed in as: $accountLabel",
                             style = MaterialTheme.typography.bodyMedium
@@ -137,37 +133,6 @@ fun ProtectionSettingsScreen(
                         SettingSwitchRow("Auto-reject confirmed spoofed calls", settings.autoBlockConfirmedCalls, onSetAutoBlockCalls)
                         SettingSwitchRow("Redact OTPs & card numbers in history", settings.redactSensitiveHistory, onSetRedactSensitive)
                         SettingSwitchRow("Cybersecurity Dark Theme", settings.darkThemeEnabled, onSetDarkTheme)
-                    }
-                }
-            }
-
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Optional FastAPI Backend Sync", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "On-device ML always runs first. Optionally mirror scans to your FastAPI + PostgreSQL server over HTTPS.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        SettingSwitchRow("Enable Backend Sync", settings.backendSyncEnabled) {
-                            onUpdateBackendConfig(it, backendUrlInput)
-                        }
-                        OutlinedTextField(
-                            value = backendUrlInput,
-                            onValueChange = { backendUrlInput = it },
-                            label = { Text("FastAPI Base URL (https://...)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onUpdateBackendConfig(settings.backendSyncEnabled, backendUrlInput) }) {
-                                Text("Save URL")
-                            }
-                            Button(onClick = { onTestBackend(backendUrlInput) }) {
-                                Text("Test /api/health")
-                            }
-                        }
                     }
                 }
             }

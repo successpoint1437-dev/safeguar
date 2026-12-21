@@ -8,38 +8,80 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import com.example.data.local.ImageThreatReportDao
-import com.example.data.local.ImageThreatReportEntity
-import com.example.data.local.ScanHistoryDao
-import com.example.data.local.ScanHistoryEntity
+import com.example.data.remote.CloudSyncRepository
+import com.example.data.repository.ShieldGuardRepository
+import com.example.domain.model.AssessmentResult
+import com.example.domain.model.CloudIdGenerator
 import com.example.domain.model.DetectionModule
 import com.example.domain.model.ProtectionAction
 import com.example.domain.model.RiskCategory
 import com.example.services.NotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 
+/**
+ * Firestore-backed repository for Module 5 (Image Threat & Steganography Scanner).
+ * Stores ONLY forensic metrics, hashes, and classification metadata in Cloud Firestore —
+ * never uploads raw personal image bytes.
+ */
 class ImageThreatRepository(
     private val context: Context,
     private val engine: ImageThreatAnalysisEngine,
-    private val reportDao: ImageThreatReportDao,
-    private val scanHistoryDao: ScanHistoryDao
+    private val shieldGuardRepository: ShieldGuardRepository? = null,
+    private val cloudSyncProvider: () -> CloudSyncRepository? = { null }
 ) {
-    val reportsFlow: Flow<List<ImageThreatReport>> =
-        reportDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+    private val _reports = MutableStateFlow<List<ImageThreatReport>>(emptyList())
+    val reportsFlow: Flow<List<ImageThreatReport>> = _reports.asStateFlow()
 
-    val quarantinedFlow: Flow<List<ImageThreatReport>> =
-        reportDao.observeQuarantined().map { rows -> rows.map { it.toDomain() } }
+    val quarantinedFlow: Flow<List<ImageThreatReport>> = _reports.map { rows ->
+        rows.filter { it.isQuarantined }
+    }
+
+    fun applyRemoteReports(remote: List<ImageThreatReport>) {
+        _reports.value = remote.sortedByDescending { it.scannedAtMillis }
+    }
+
+    fun resetOnSignOut() {
+        _reports.value = emptyList()
+    }
 
     suspend fun getReportById(id: Long): ImageThreatReport? = withContext(Dispatchers.IO) {
-        reportDao.getById(id)?.toDomain()
+        _reports.value.firstOrNull { it.id == id }
+    }
+
+    suspend fun restoreByScanHistoryId(scanHistoryId: Long) {
+        val affected = _reports.value.filter { it.scanHistoryId == scanHistoryId }
+        _reports.update { list ->
+            list.map {
+                if (it.scanHistoryId == scanHistoryId) it.copy(isQuarantined = false, quarantineReason = null)
+                else it
+            }
+        }
+        affected.forEach { report ->
+            syncIfSignedIn {
+                saveImageThreatReport(report.copy(isQuarantined = false, quarantineReason = null))
+            }
+        }
+    }
+
+    suspend fun deleteByScanHistoryId(scanHistoryId: Long) {
+        val removed = _reports.value.filter { it.scanHistoryId == scanHistoryId }
+        _reports.update { list -> list.filterNot { it.scanHistoryId == scanHistoryId } }
+        removed.forEach { r -> syncIfSignedIn { deleteImageThreatReport(r.id) } }
+    }
+
+    suspend fun clearAll() {
+        val existing = _reports.value
+        _reports.value = emptyList()
+        existing.forEach { r -> syncIfSignedIn { deleteImageThreatReport(r.id) } }
     }
 
     suspend fun scanUri(
@@ -141,20 +183,22 @@ class ImageThreatRepository(
 
     suspend fun setQuarantined(reportId: Long, quarantined: Boolean, reason: String? = null) =
         withContext(Dispatchers.IO) {
-            val existing = reportDao.getById(reportId) ?: return@withContext
+            val existing = _reports.value.firstOrNull { it.id == reportId } ?: return@withContext
             val effectiveReason = if (quarantined) {
-                reason ?: "Quarantined for review (${existing.riskLevel})"
+                reason ?: "Quarantined for review (${existing.riskLevel.label})"
             } else null
-            reportDao.setQuarantined(reportId, quarantined, effectiveReason)
+            val updated = existing.copy(isQuarantined = quarantined, quarantineReason = effectiveReason)
+            _reports.update { list -> list.map { if (it.id == reportId) updated else it } }
+            syncIfSignedIn { saveImageThreatReport(updated) }
 
-            if (existing.scanHistoryId > 0L) {
-                val history = scanHistoryDao.getById(existing.scanHistoryId)
+            val repo = shieldGuardRepository
+            if (repo != null && existing.scanHistoryId > 0L) {
+                val history = repo.getAssessmentById(existing.scanHistoryId)
                 if (history != null) {
-                    val newAction = if (quarantined) ProtectionAction.QUARANTINED.name else ProtectionAction.ALLOWED.name
-                    scanHistoryDao.insert(
+                    repo.upsertSharedHistory(
                         history.copy(
                             isQuarantined = quarantined,
-                            protectionAction = newAction,
+                            protectionAction = if (quarantined) ProtectionAction.QUARANTINED else ProtectionAction.ALLOWED,
                             userFeedback = if (quarantined) "Quarantined by user" else "Restored from quarantine"
                         )
                     )
@@ -163,21 +207,21 @@ class ImageThreatRepository(
         }
 
     suspend fun acknowledgeWarning(reportId: Long) = withContext(Dispatchers.IO) {
-        reportDao.acknowledgeWarning(reportId)
+        val existing = _reports.value.firstOrNull { it.id == reportId } ?: return@withContext
+        val updated = existing.copy(warningAcknowledged = true)
+        _reports.update { list -> list.map { if (it.id == reportId) updated else it } }
+        syncIfSignedIn { saveImageThreatReport(updated) }
     }
 
     suspend fun deleteReportOnly(reportId: Long) = withContext(Dispatchers.IO) {
-        val existing = reportDao.getById(reportId) ?: return@withContext
-        reportDao.deleteById(reportId)
+        val existing = _reports.value.firstOrNull { it.id == reportId } ?: return@withContext
+        _reports.update { list -> list.filterNot { it.id == reportId } }
+        syncIfSignedIn { deleteImageThreatReport(reportId) }
         if (existing.scanHistoryId > 0L) {
-            scanHistoryDao.deleteById(existing.scanHistoryId)
+            shieldGuardRepository?.deleteSharedHistoryById(existing.scanHistoryId)
         }
     }
 
-    /**
-     * Copies a verified pre-download temp buffer into the public Downloads/ShieldGuard directory
-     * only after explicit user confirmation.
-     */
     suspend fun saveVerifiedDownloadToPublicStorage(
         tempFile: File,
         displayName: String,
@@ -281,7 +325,7 @@ class ImageThreatRepository(
     }
 
     private suspend fun persistReport(report: ImageThreatReport, notifyIfRisky: Boolean): ImageThreatReport {
-        val existing = reportDao.findByHash(report.sha256Hash)
+        val existing = _reports.value.firstOrNull { it.sha256Hash == report.sha256Hash }
         val riskCat = when (report.riskLevel) {
             ImageRiskLevel.LOW_RISK -> RiskCategory.LOWER_RISK
             ImageRiskLevel.INCONCLUSIVE -> RiskCategory.UNCERTAIN
@@ -291,9 +335,7 @@ class ImageThreatRepository(
         val isQuarantined = existing?.isQuarantined ?: report.isQuarantined
         val action = when {
             isQuarantined -> ProtectionAction.QUARANTINED
-            report.riskLevel == ImageRiskLevel.HIGH_RISK -> ProtectionAction.WARNED
-            report.riskLevel == ImageRiskLevel.MEDIUM_RISK -> ProtectionAction.WARNED
-            report.riskLevel == ImageRiskLevel.INCONCLUSIVE -> ProtectionAction.WARNED
+            report.riskLevel != ImageRiskLevel.LOW_RISK -> ProtectionAction.WARNED
             else -> ProtectionAction.ALLOWED
         }
 
@@ -302,77 +344,54 @@ class ImageThreatRepository(
             .map { "${it.stageName}: ${it.summary}" }
             .ifEmpty { listOf("All implemented checks completed with no suspicious indicators.") }
 
-        val historyId = if (existing != null && existing.scanHistoryId > 0L) {
-            val prev = scanHistoryDao.getById(existing.scanHistoryId)
-            if (prev != null) {
-                scanHistoryDao.insert(
-                    prev.copy(
-                        sourceLabel = "${report.fileName} (${report.sourceMode.badge})",
-                        analyzedPreview = report.summary,
-                        predictionLabel = report.riskLevel.label,
-                        calibratedScore = report.calibratedScore,
-                        riskCategory = riskCat.name,
-                        protectionAction = action.name,
-                        indicatorsJoined = indicators.joinToString("||"),
-                        recommendationsJoined = report.recommendations.joinToString("||"),
-                        timestampMillis = report.scannedAtMillis,
-                        isQuarantined = isQuarantined
-                    )
-                )
-                prev.id
-            } else insertHistoryRow(report, riskCat, action, indicators, isQuarantined)
-        } else {
-            insertHistoryRow(report, riskCat, action, indicators, isQuarantined)
-        }
+        val historyId = shieldGuardRepository?.upsertSharedHistory(
+            AssessmentResult(
+                id = existing?.scanHistoryId ?: 0L,
+                module = DetectionModule.IMAGE_THREAT,
+                sourceLabel = "${report.fileName} (${report.sourceMode.badge})",
+                analyzedPreview = report.summary,
+                predictionLabel = report.riskLevel.label,
+                calibratedScore = report.calibratedScore,
+                riskCategory = riskCat,
+                protectionAction = action,
+                modelVersion = report.modelVersion,
+                modelAlgorithm = report.modelAlgorithm,
+                indicators = indicators,
+                recommendations = report.recommendations,
+                timestampMillis = report.scannedAtMillis,
+                isQuarantined = isQuarantined
+            )
+        ) ?: 0L
 
-        val entity = report.toEntity(
-            id = existing?.id ?: 0L,
+        val saved = report.copy(
+            id = existing?.id ?: CloudIdGenerator.nextId(),
             scanHistoryId = historyId,
             isQuarantined = isQuarantined,
             warningAcknowledged = existing?.warningAcknowledged ?: report.warningAcknowledged,
             quarantineReason = existing?.quarantineReason ?: report.quarantineReason
         )
-        val savedId = reportDao.upsert(entity)
-        val saved = entity.copy(id = savedId).toDomain()
+        _reports.update { list ->
+            (list.filterNot { it.id == saved.id } + saved)
+                .sortedByDescending { it.scannedAtMillis }
+        }
+        syncIfSignedIn { saveImageThreatReport(saved) }
 
         if (notifyIfRisky && saved.riskLevel != ImageRiskLevel.LOW_RISK && existing == null) {
-            val title = "${saved.riskLevel.label}: Image Threat Scanner"
-            val body = "${saved.fileName} (${saved.sourceMode.badge}) — ${saved.summary}"
             NotificationHelper.showImageThreatAlert(
                 context = context,
-                notificationId = (saved.id.toInt() + 50000),
-                title = title,
-                body = body,
+                notificationId = ((saved.id % 10000L).toInt() + 50000),
+                title = "${saved.riskLevel.label}: Image Threat Scanner",
+                body = "${saved.fileName} (${saved.sourceMode.badge}) — ${saved.summary}",
                 reportId = saved.id
             )
         }
         return saved
     }
 
-    private suspend fun insertHistoryRow(
-        report: ImageThreatReport,
-        riskCat: RiskCategory,
-        action: ProtectionAction,
-        indicators: List<String>,
-        isQuarantined: Boolean
-    ): Long {
-        return scanHistoryDao.insert(
-            ScanHistoryEntity(
-                module = DetectionModule.IMAGE_THREAT.name,
-                sourceLabel = "${report.fileName} (${report.sourceMode.badge})",
-                analyzedPreview = report.summary,
-                predictionLabel = report.riskLevel.label,
-                calibratedScore = report.calibratedScore,
-                riskCategory = riskCat.name,
-                protectionAction = action.name,
-                modelVersion = report.modelVersion,
-                modelAlgorithm = report.modelAlgorithm,
-                indicatorsJoined = indicators.joinToString("||"),
-                recommendationsJoined = report.recommendations.joinToString("||"),
-                timestampMillis = report.scannedAtMillis,
-                isQuarantined = isQuarantined
-            )
-        )
+    private suspend fun syncIfSignedIn(action: suspend CloudSyncRepository.() -> Result<Unit>) {
+        val sync = cloudSyncProvider() ?: return
+        if (!sync.isSignedIn()) return
+        sync.action()
     }
 
     private fun readBoundedBytes(stream: InputStream, maxBytes: Int): Pair<ByteArray, Boolean> {
@@ -399,10 +418,6 @@ class ImageThreatRepository(
         return out.toByteArray() to truncated
     }
 
-    /**
-     * Safely decodes a heavily downsampled pixel strip purely for statistical LSB sampling.
-     * Never fails scan if decoder rejects malformed/non-image bytes.
-     */
     private fun extractSafePixelSample(bytes: ByteArray): ByteArray? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, minOf(bytes.size, 4 * 1024 * 1024), bounds)
@@ -447,111 +462,5 @@ class ImageThreatRepository(
             lower.endsWith(".bmp") -> "image/bmp"
             else -> "application/octet-stream"
         }
-    }
-
-    private fun ImageThreatReport.toEntity(
-        id: Long,
-        scanHistoryId: Long,
-        isQuarantined: Boolean,
-        warningAcknowledged: Boolean,
-        quarantineReason: String?
-    ): ImageThreatReportEntity {
-        val arr = JSONArray()
-        for (f in findings) {
-            arr.put(
-                JSONObject()
-                    .put("stageIndex", f.stageIndex)
-                    .put("stageName", f.stageName)
-                    .put("severity", f.severity.name)
-                    .put("summary", f.summary)
-                    .put("evidenceDetail", f.evidenceDetail)
-            )
-        }
-        return ImageThreatReportEntity(
-            id = id,
-            sha256Hash = sha256Hash,
-            contentUri = contentUri,
-            fileName = fileName,
-            declaredMime = declaredMime,
-            detectedMagicMime = detectedMagicMime,
-            sizeBytes = sizeBytes,
-            sourceMode = sourceMode.name,
-            riskLevel = riskLevel.name,
-            calibratedScore = calibratedScore,
-            mlProbability = mlProbability,
-            modelVersion = modelVersion,
-            modelAlgorithm = modelAlgorithm,
-            summary = summary,
-            recommendationsJoined = recommendations.joinToString("\n"),
-            findingsJson = arr.toString(),
-            globalEntropyBits = metrics.globalEntropyBits,
-            tailEntropyBits = metrics.tailEntropyBits,
-            trailingBytes = metrics.trailingBytes,
-            trailingRatio = metrics.trailingRatio,
-            lsbChiSquareScore = metrics.lsbChiSquareScore,
-            lsbOneRatio = metrics.lsbOneRatio,
-            metadataAnomalyScore = metrics.metadataAnomalyScore,
-            embeddedPayloadHits = metrics.embeddedPayloadHits,
-            signatureMatch = metrics.signatureMatch,
-            isQuarantined = isQuarantined,
-            warningAcknowledged = warningAcknowledged,
-            quarantineReason = quarantineReason,
-            scannedAtMillis = scannedAtMillis,
-            scanHistoryId = scanHistoryId
-        )
-    }
-
-    private fun ImageThreatReportEntity.toDomain(): ImageThreatReport {
-        val parsedFindings = runCatching {
-            val arr = JSONArray(findingsJson)
-            List(arr.length()) { idx ->
-                val o = arr.getJSONObject(idx)
-                ImageCheckFinding(
-                    stageIndex = o.optInt("stageIndex", idx + 1),
-                    stageName = o.optString("stageName", "Check"),
-                    severity = runCatching { ImageCheckSeverity.valueOf(o.optString("severity")) }
-                        .getOrDefault(ImageCheckSeverity.INFO),
-                    summary = o.optString("summary", ""),
-                    evidenceDetail = o.optString("evidenceDetail", "")
-                )
-            }
-        }.getOrDefault(emptyList())
-
-        return ImageThreatReport(
-            id = id,
-            sha256Hash = sha256Hash,
-            contentUri = contentUri,
-            fileName = fileName,
-            declaredMime = declaredMime,
-            detectedMagicMime = detectedMagicMime,
-            sizeBytes = sizeBytes,
-            sourceMode = runCatching { ImageScanSourceMode.valueOf(sourceMode) }
-                .getOrDefault(ImageScanSourceMode.MANUAL_DEEP_SCAN),
-            riskLevel = runCatching { ImageRiskLevel.valueOf(riskLevel) }
-                .getOrDefault(ImageRiskLevel.INCONCLUSIVE),
-            calibratedScore = calibratedScore,
-            mlProbability = mlProbability,
-            modelVersion = modelVersion,
-            modelAlgorithm = modelAlgorithm,
-            summary = summary,
-            recommendations = recommendationsJoined.lines().filter { it.isNotBlank() },
-            findings = parsedFindings,
-            metrics = ImageThreatMetrics(
-                globalEntropyBits = globalEntropyBits,
-                tailEntropyBits = tailEntropyBits,
-                trailingBytes = trailingBytes,
-                trailingRatio = trailingRatio,
-                lsbChiSquareScore = lsbChiSquareScore,
-                lsbOneRatio = lsbOneRatio,
-                metadataAnomalyScore = metadataAnomalyScore,
-                embeddedPayloadHits = embeddedPayloadHits,
-                signatureMatch = signatureMatch
-            ),
-            isQuarantined = isQuarantined,
-            warningAcknowledged = warningAcknowledged,
-            quarantineReason = quarantineReason,
-            scannedAtMillis = scannedAtMillis,
-            scanHistoryId = scanHistoryId
-        )
     }
 }

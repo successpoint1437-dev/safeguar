@@ -3,18 +3,21 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.CallerRiskEntity
-import com.example.data.local.SmsMessageEntity
-import com.example.data.local.UserProtectionSettings
 import com.example.data.remote.CloudCallerRule
 import com.example.data.remote.CloudScanRecord
+import com.example.data.remote.CloudSettingsStore
 import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.ShieldGuardRepository
 import com.example.domain.model.AssessmentResult
 import com.example.domain.model.CallerCheckInput
+import com.example.domain.model.CallerRiskRecord
 import com.example.domain.model.GmailMessageSummary
 import com.example.domain.model.ModelMetricsSnapshot
 import com.example.domain.model.SensitivityMode
+import com.example.domain.model.SmsMessageRecord
+import com.example.domain.model.UserProtectionSettings
+import com.example.imagethreat.ImageThreatRepository
+import com.example.media.UniversalMediaSecurityEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,10 +42,10 @@ data class ShieldGuardUiState(
     val settings: UserProtectionSettings = UserProtectionSettings(),
     val history: List<AssessmentResult> = emptyList(),
     val quarantined: List<AssessmentResult> = emptyList(),
-    val smsInbox: List<SmsMessageEntity> = emptyList(),
-    val callerRisks: List<CallerRiskEntity> = emptyList(),
+    val smsInbox: List<SmsMessageRecord> = emptyList(),
+    val callerRisks: List<CallerRiskRecord> = emptyList(),
     val modelMetrics: List<ModelMetricsSnapshot> = emptyList(),
-    val cloudSyncStatus: String = "Local Ready",
+    val cloudSyncStatus: String = "Connecting...",
     val cloudSyncedCount: Int = 0,
     val cloudSyncError: String? = null
 )
@@ -50,7 +53,10 @@ data class ShieldGuardUiState(
 class ShieldGuardViewModel(
     private val repository: ShieldGuardRepository,
     private val cloudSync: CloudSyncRepository?,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val settingsStore: CloudSettingsStore? = null,
+    private val mediaSecurityEngine: UniversalMediaSecurityEngine? = null,
+    private val imageThreatRepository: ImageThreatRepository? = null
 ) : ViewModel() {
 
     val cloudScansState: StateFlow<CloudUiState<List<CloudScanRecord>>> =
@@ -60,13 +66,7 @@ class ShieldGuardViewModel(
             cloudSync.observeScans(currentUserId)
                 .map<List<CloudScanRecord>, CloudUiState<List<CloudScanRecord>>> { CloudUiState.Success(it) }
                 .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing cloud scans", rootError)
-                    emit(CloudUiState.Error(rootError.message ?: "Failed to sync cloud scan history"))
+                    handleFlowError("cloud scans", error)?.let { emit(it) }
                 }
         }.stateIn(
             scope = viewModelScope,
@@ -81,13 +81,7 @@ class ShieldGuardViewModel(
             cloudSync.observeCallers(currentUserId)
                 .map<List<CloudCallerRule>, CloudUiState<List<CloudCallerRule>>> { CloudUiState.Success(it) }
                 .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing cloud caller rules", rootError)
-                    emit(CloudUiState.Error(rootError.message ?: "Failed to sync caller rules"))
+                    handleFlowError("caller rules", error)?.let { emit(it) }
                 }
         }.stateIn(
             scope = viewModelScope,
@@ -95,69 +89,37 @@ class ShieldGuardViewModel(
             initialValue = if (cloudSync == null) CloudUiState.Success(emptyList()) else CloudUiState.Loading
         )
 
-    private val localBundleFlow = combine(
+    private val repoBundleFlow = combine(
         repository.settingsFlow,
         repository.scanHistoryFlow,
         repository.quarantinedFlow,
         repository.smsInboxFlow,
         repository.callerRisksFlow
     ) { settings, history, quarantined, smsInbox, callerRisks ->
-        LocalBundle(settings, history, quarantined, smsInbox, callerRisks)
+        RepoBundle(settings, history, quarantined, smsInbox, callerRisks)
     }
 
     val uiState: StateFlow<ShieldGuardUiState> = combine(
-        localBundleFlow,
+        repoBundleFlow,
         cloudScansState,
         cloudCallersState
-    ) { local, cloudScans, cloudCallers ->
-        val localIds = local.history.map { it.id }.toSet()
-        val remoteOnlyScans = when (cloudScans) {
-            is CloudUiState.Success -> cloudScans.data
-                .map { it.toDomain() }
-                .filter { it.id !in localIds }
-            else -> emptyList()
-        }
-        val mergedHistory = (local.history + remoteOnlyScans)
-            .sortedByDescending { it.timestampMillis }
-        val mergedQuarantined = mergedHistory.filter { it.isQuarantined }
-
-        val localPhones = local.callerRisks.map { it.phoneNumber }.toSet()
-        val remoteOnlyCallers = when (cloudCallers) {
-            is CloudUiState.Success -> cloudCallers.data
-                .filter { it.phoneNumber !in localPhones }
-                .map {
-                    CallerRiskEntity(
-                        phoneNumber = it.phoneNumber,
-                        riskCategory = it.riskCategory,
-                        lastScore = it.lastScore,
-                        lastAction = it.lastAction,
-                        stirShakenStatus = it.stirShakenStatus,
-                        reportCount = it.reportCount,
-                        isWhitelisted = it.whitelisted,
-                        isBlacklisted = it.blacklisted,
-                        lastReason = it.lastReason,
-                        updatedAtMillis = it.updatedAt?.toDate()?.time ?: 0L
-                    )
-                }
-            else -> emptyList()
-        }
-
+    ) { bundle, cloudScans, cloudCallers ->
         val syncError = (cloudScans as? CloudUiState.Error)?.message
             ?: (cloudCallers as? CloudUiState.Error)?.message
-        val syncedCount = (cloudScans as? CloudUiState.Success)?.data?.size ?: 0
+        val syncedCount = (cloudScans as? CloudUiState.Success)?.data?.size ?: bundle.history.size
         val syncStatus = when {
-            cloudSync == null -> "Local Ready (Offline)"
+            cloudSync == null -> "Firebase Unavailable (Session Only)"
             syncError != null -> "Sync Error"
-            cloudScans is CloudUiState.Loading -> "Syncing..."
-            else -> "Cloud Synced ($syncedCount)"
+            cloudScans is CloudUiState.Loading -> "Syncing with Firebase..."
+            else -> "Firebase Synced ($syncedCount)"
         }
 
         ShieldGuardUiState(
-            settings = local.settings,
-            history = mergedHistory,
-            quarantined = mergedQuarantined,
-            smsInbox = local.smsInbox,
-            callerRisks = local.callerRisks + remoteOnlyCallers,
+            settings = bundle.settings,
+            history = bundle.history,
+            quarantined = bundle.quarantined,
+            smsInbox = bundle.smsInbox,
+            callerRisks = bundle.callerRisks,
             modelMetrics = repository.modelMetrics,
             cloudSyncStatus = syncStatus,
             cloudSyncedCount = syncedCount,
@@ -182,22 +144,67 @@ class ShieldGuardViewModel(
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     init {
-        if (cloudSync != null) {
+        if (cloudSync != null && cloudSync.isSignedIn()) {
+            // Ensure profile doc exists & hydrate all collections from Firestore in real time
             viewModelScope.launch {
                 val currentSettings = repository.settingsFlow.first()
                 cloudSync.syncUserProfile(currentSettings).onFailure { err ->
-                    _statusBanner.value = "Cloud profile sync warning: ${err.localizedMessage ?: "Retry later"}"
+                    _statusBanner.value = "Firebase profile sync notice: ${err.localizedMessage ?: "Retry later"}"
+                }
+            }
+            viewModelScope.launch {
+                cloudSync.observeUserProfile(currentUserId)
+                    .catch { err -> Log.w(TAG, "Profile observer error", err) }
+                    .collect { profile -> settingsStore?.applyRemoteProfile(profile) }
+            }
+            viewModelScope.launch {
+                cloudSync.observeScans(currentUserId)
+                    .catch { err -> Log.w(TAG, "Scans observer error", err) }
+                    .collect { rows -> repository.applyRemoteScans(rows.map { it.toDomain() }) }
+            }
+            viewModelScope.launch {
+                cloudSync.observeSmsMessages(currentUserId)
+                    .catch { err -> Log.w(TAG, "SMS observer error", err) }
+                    .collect { rows -> repository.applyRemoteSms(rows.map { it.toRecord() }) }
+            }
+            viewModelScope.launch {
+                cloudSync.observeCallers(currentUserId)
+                    .catch { err -> Log.w(TAG, "Callers observer error", err) }
+                    .collect { rows -> repository.applyRemoteCallers(rows.map { it.toRecord() }) }
+            }
+            if (mediaSecurityEngine != null) {
+                viewModelScope.launch {
+                    cloudSync.observeMediaFindings(currentUserId)
+                        .catch { err -> Log.w(TAG, "Media findings observer error", err) }
+                        .collect { rows -> mediaSecurityEngine.applyRemoteFindings(rows.map { it.toDomain() }) }
+                }
+            }
+            if (imageThreatRepository != null) {
+                viewModelScope.launch {
+                    cloudSync.observeImageThreatReports(currentUserId)
+                        .catch { err -> Log.w(TAG, "Image threat observer error", err) }
+                        .collect { rows -> imageThreatRepository.applyRemoteReports(rows.map { it.toDomain() }) }
                 }
             }
         }
         viewModelScope.launch {
             repository.cloudSyncError.collect { err ->
                 if (!err.isNullOrBlank()) {
-                    _statusBanner.value = "Cloud sync notice: $err"
+                    _statusBanner.value = "Firebase sync notice: $err"
                     repository.clearCloudSyncError()
                 }
             }
         }
+    }
+
+    private fun handleFlowError(label: String, error: Throwable): CloudUiState.Error? {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing $label", rootError)
+        return CloudUiState.Error(rootError.message ?: "Failed to sync $label")
     }
 
     fun clearStatusBanner() {
@@ -323,7 +330,7 @@ class ShieldGuardViewModel(
     fun deleteHistoryItem(id: Long) {
         viewModelScope.launch {
             repository.deleteHistoryItem(id)
-            _statusBanner.value = "Scan record deleted."
+            _statusBanner.value = "Scan record deleted from Firebase."
         }
     }
 
@@ -337,7 +344,7 @@ class ShieldGuardViewModel(
     fun clearAllHistory() {
         viewModelScope.launch {
             repository.clearAllHistory()
-            _statusBanner.value = "All scan history cleared from device and cloud."
+            _statusBanner.value = "All scan history cleared from Firebase."
         }
     }
 
@@ -377,27 +384,8 @@ class ShieldGuardViewModel(
         viewModelScope.launch { repository.setSensitivityMode(mode) }
     }
 
-    fun updateBackendConfig(enabled: Boolean, url: String) {
-        viewModelScope.launch {
-            repository.updateBackendConfig(enabled, url)
-            _statusBanner.value = "Backend configuration updated."
-        }
-    }
-
-    fun testBackendConnection(url: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            val res = repository.checkBackendHealth(url)
-            _isBusy.value = false
-            _statusBanner.value = res.fold(
-                onSuccess = { it },
-                onFailure = { "Backend check failed: ${it.message}" }
-            )
-        }
-    }
-
     fun saveOAuthVerifier(verifier: String) {
-        viewModelScope.launch { repository.saveOAuthVerifier(verifier) }
+        repository.saveOAuthVerifier(verifier)
     }
 
     fun completeGmailOAuth(clientId: String, code: String, redirectUri: String) {
@@ -437,12 +425,12 @@ class ShieldGuardViewModel(
         }
     }
 
-    private data class LocalBundle(
+    private data class RepoBundle(
         val settings: UserProtectionSettings,
         val history: List<AssessmentResult>,
         val quarantined: List<AssessmentResult>,
-        val smsInbox: List<SmsMessageEntity>,
-        val callerRisks: List<CallerRiskEntity>
+        val smsInbox: List<SmsMessageRecord>,
+        val callerRisks: List<CallerRiskRecord>
     )
 
     private companion object {

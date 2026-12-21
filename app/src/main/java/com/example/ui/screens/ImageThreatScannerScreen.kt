@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -9,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
@@ -129,6 +135,53 @@ fun ImageThreatScannerScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.scanUri(uri, ImageScanSourceMode.MANUAL_DEEP_SCAN)
+        }
+    }
+
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCameraFile
+        val uri = pendingCameraUri
+        pendingCameraFile = null
+        pendingCameraUri = null
+        if (success && file != null && uri != null) {
+            viewModel.scanCameraCapture(uri, file)
+        } else {
+            file?.let { runCatching { if (it.exists()) it.delete() } }
+        }
+    }
+
+    val launchCameraCapture = {
+        runCatching {
+            val dir = File(context.cacheDir, "camera_scans").apply { mkdirs() }
+            val tempFile = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                tempFile
+            )
+            pendingCameraFile = tempFile
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure { err ->
+            pendingCameraFile?.let { runCatching { if (it.exists()) it.delete() } }
+            pendingCameraFile = null
+            pendingCameraUri = null
+            viewModel.showScanError("Unable to open camera: ${err.localizedMessage ?: "unavailable"}")
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            viewModel.showScanError("Camera permission is required to capture and scan an image directly.")
         }
     }
 
@@ -373,6 +426,25 @@ fun ImageThreatScannerScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = {
+                                        val hasCamera = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.CAMERA
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasCamera) {
+                                            launchCameraCapture()
+                                        } else {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                    },
+                                    enabled = !state.isScanning,
+                                    modifier = Modifier.weight(1f).testTag("image_threat_camera_btn")
+                                ) {
+                                    Icon(Icons.Filled.CameraAlt, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Scan Camera")
+                                }
+                                OutlinedButton(
+                                    onClick = {
                                         photoPicker.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
@@ -384,18 +456,18 @@ fun ImageThreatScannerScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text("Pick Image")
                                 }
-                                OutlinedButton(
-                                    onClick = { safPicker.launch(arrayOf("*/*")) },
-                                    enabled = !state.isScanning,
-                                    modifier = Modifier.weight(1f).testTag("image_threat_saf_btn")
-                                ) {
-                                    Icon(Icons.Filled.FolderOpen, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Any File (SAF)")
-                                }
+                            }
+                            OutlinedButton(
+                                onClick = { safPicker.launch(arrayOf("*/*")) },
+                                enabled = !state.isScanning,
+                                modifier = Modifier.fillMaxWidth().testTag("image_threat_saf_btn")
+                            ) {
+                                Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Scan Any File (SAF)")
                             }
                             Text(
-                                "Tip: Use 'Any File (SAF)' to scan disguised or double-extension files (e.g. .jpg.exe) without storage permissions.",
+                                "Capture directly with your camera or scan disguised files (e.g. .jpg.exe) via SAF. Captured temp photos are deleted right after analysis.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

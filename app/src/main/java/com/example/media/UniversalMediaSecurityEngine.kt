@@ -3,17 +3,17 @@ package com.example.media
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.example.data.local.MediaFindingDao
-import com.example.data.local.MediaFindingEntity
-import com.example.data.local.MediaScanQueueDao
-import com.example.data.local.ProtectionPreferences
-import com.example.data.local.ScanHistoryDao
-import com.example.data.local.ScanHistoryEntity
+import com.example.data.remote.CloudSettingsStore
+import com.example.data.remote.CloudSyncRepository
+import com.example.data.repository.ShieldGuardRepository
+import com.example.domain.model.AssessmentResult
+import com.example.domain.model.CloudIdGenerator
 import com.example.domain.model.DetectionModule
 import com.example.domain.model.MediaAssessmentResult
 import com.example.domain.model.MediaDetectionCategory
 import com.example.domain.model.MediaReviewStatus
 import com.example.domain.model.MediaRiskClassification
+import com.example.domain.model.MediaScanQueueEntry
 import com.example.domain.model.MediaSourceType
 import com.example.domain.model.ProtectionAction
 import com.example.domain.model.RiskCategory
@@ -21,36 +21,90 @@ import com.example.engine.ProtectionEngine
 import com.example.ml.OnDeviceMlEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 /**
  * Centralized Universal Media Security engine shared by both Universal Media Security and
- * Gallery Security Scanner. Reuses one ML Kit OCR engine, one ML Kit QR engine, existing
- * on-device ML models, threat intelligence rules, and local Room storage.
- *
- * Privacy: Processes everything locally on-device; NEVER uploads gallery items or media to Firestore.
+ * Gallery Security Scanner. Runs OCR, QR scanning, static APK inspection, and ML scoring
+ * on-device; persists ONLY privacy-redacted metadata & hashes to Firebase Firestore (never raw image bytes).
  */
 class UniversalMediaSecurityEngine(
     private val context: Context,
     private val mlEngine: OnDeviceMlEngine,
     private val protectionEngine: ProtectionEngine,
-    private val mediaFindingDao: MediaFindingDao,
-    private val mediaScanQueueDao: MediaScanQueueDao,
-    private val scanHistoryDao: ScanHistoryDao,
-    private val preferences: ProtectionPreferences
+    private val settingsStore: CloudSettingsStore,
+    private val shieldGuardRepository: ShieldGuardRepository,
+    private val cloudSyncProvider: () -> CloudSyncRepository?
 ) {
     val ocrEngine = MediaOcrEngine()
     val qrEngine = MediaQrEngine(protectionEngine)
     private val docApkAnalyzer = DocumentAndApkAnalyzer(context, ocrEngine, qrEngine)
     private val classifier = ThreatIntelligenceAndClassifier(mlEngine, protectionEngine)
 
-    val findingsFlow: Flow<List<MediaAssessmentResult>> = mediaFindingDao.observeAll().map { list ->
-        list.map { it.toDomain() }
+    private val _findings = MutableStateFlow<List<MediaAssessmentResult>>(emptyList())
+    val findingsFlow: Flow<List<MediaAssessmentResult>> = _findings.asStateFlow()
+
+    private val _scanQueue = MutableStateFlow<List<MediaScanQueueEntry>>(emptyList())
+    val pendingQueueCountFlow: Flow<Int> = _scanQueue.map { queue ->
+        queue.count { it.status == "QUEUED" || it.status == "IN_PROGRESS" }
     }
 
-    val pendingQueueCountFlow: Flow<Int> = mediaScanQueueDao.observePendingCount()
+    private val findingHistoryIdMap = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+
+    fun applyRemoteFindings(remote: List<MediaAssessmentResult>) {
+        _findings.value = remote.sortedByDescending { it.scannedAtMillis }
+    }
+
+    fun resetOnSignOut() {
+        _findings.value = emptyList()
+        _scanQueue.value = emptyList()
+        findingHistoryIdMap.clear()
+    }
+
+    fun hasFindingForUri(uri: String): Boolean =
+        _findings.value.any { it.contentUri == uri }
+
+    // --- In-memory queue helpers for WorkManager batch runs ---
+
+    fun resetInProgressQueueToQueued() {
+        _scanQueue.update { list ->
+            list.map { if (it.status == "IN_PROGRESS") it.copy(status = "QUEUED") else it }
+        }
+    }
+
+    fun enqueueBatch(entries: List<MediaScanQueueEntry>) {
+        if (entries.isEmpty()) return
+        _scanQueue.update { current ->
+            val existing = current.mapTo(HashSet()) { it.contentUri }
+            current + entries.filter { it.contentUri !in existing }
+        }
+    }
+
+    fun getPendingBatch(limit: Int): List<MediaScanQueueEntry> =
+        _scanQueue.value.filter { it.status == "QUEUED" }.take(limit)
+
+    fun updateQueueStatus(uri: String, status: String, hash: String? = null, attemptDelta: Int = 0) {
+        _scanQueue.update { list ->
+            list.map {
+                if (it.contentUri == uri) {
+                    it.copy(
+                        status = status,
+                        sha256Hash = hash ?: it.sha256Hash,
+                        attempts = it.attempts + attemptDelta
+                    )
+                } else it
+            }
+        }
+    }
+
+    fun clearCompletedQueue() {
+        _scanQueue.update { list -> list.filterNot { it.status == "DONE" || it.status == "FAILED" } }
+    }
 
     suspend fun analyzeUri(
         uri: Uri,
@@ -71,16 +125,16 @@ class UniversalMediaSecurityEngine(
 
         // Deduplicate using SHA-256 hash unless user explicitly requests a rescan
         if (!forceRescan) {
-            val cached = mediaFindingDao.findByHash(sha256)
+            val cached = _findings.value.firstOrNull { it.sha256Hash == sha256 }
             if (cached != null) {
-                return@withContext cached.toDomain().copy(
+                return@withContext cached.copy(
                     contentUri = uri.toString(),
                     fromCache = true
                 )
             }
         }
 
-        val settings = preferences.settingsFlow.first()
+        val settings = settingsStore.settingsFlow.first()
         val now = System.currentTimeMillis()
         val isApk = mimeType.equals("application/vnd.android.package-archive", ignoreCase = true) ||
             fileName.endsWith(".apk", ignoreCase = true)
@@ -248,78 +302,80 @@ class UniversalMediaSecurityEngine(
             }
         }
 
-        // Record local-only summary in shared scan_history (NEVER uploaded to Firestore)
-        val existingEntity = mediaFindingDao.findByHash(sha256)
-        var scanHistoryId = existingEntity?.scanHistoryId ?: 0L
+        val existing = _findings.value.firstOrNull { it.sha256Hash == sha256 }
+        val assignedId = existing?.id ?: CloudIdGenerator.nextId()
+        var scanHistoryId = existing?.let { findingHistoryIdMap[it.id] } ?: 0L
+
         if (logToSharedHistory && (scanHistoryId == 0L || result.classification == MediaRiskClassification.DANGEROUS || forceRescan)) {
             val module = if (sourceType == MediaSourceType.GALLERY || sourceType == MediaSourceType.SCREENSHOT) {
                 DetectionModule.GALLERY_SECURITY
             } else {
                 DetectionModule.MEDIA_SECURITY
             }
-            scanHistoryId = scanHistoryDao.insert(
-                ScanHistoryEntity(
-                    module = module.name,
-                    sourceLabel = fileName.take(120),
+            scanHistoryId = shieldGuardRepository.upsertSharedHistory(
+                AssessmentResult(
+                    id = scanHistoryId,
+                    module = module,
+                    sourceLabel = if (module == DetectionModule.GALLERY_SECURITY) {
+                        result.category.displayName.take(120)
+                    } else {
+                        fileName.take(120)
+                    },
                     analyzedPreview = result.redactedPreview.take(220),
                     predictionLabel = "${result.classification.label} • ${result.category.displayName}",
                     calibratedScore = result.riskScore,
-                    riskCategory = mapToRiskCategory(result.classification).name,
-                    protectionAction = mapToAction(result.classification).name,
+                    riskCategory = mapToRiskCategory(result.classification),
+                    protectionAction = mapToAction(result.classification),
                     modelVersion = "media-ml-v1.0",
                     modelAlgorithm = "ML Kit OCR/QR + On-Device ML + Static Rules",
-                    indicatorsJoined = result.indicators.joinToString("||"),
-                    recommendationsJoined = result.recommendedAction,
+                    indicators = result.indicators,
+                    recommendations = listOf(result.recommendedAction),
                     timestampMillis = now,
                     isQuarantined = false
                 )
             )
+            findingHistoryIdMap[assignedId] = scanHistoryId
         }
 
-        val entity = MediaFindingEntity(
-            id = existingEntity?.id ?: 0L,
-            sha256Hash = sha256,
-            contentUri = result.contentUri,
-            fileName = result.fileName,
-            mimeType = result.mimeType,
-            sourceType = result.sourceType.name,
-            isScreenshot = result.isScreenshot,
-            classification = result.classification.name,
-            category = result.category.name,
-            riskScore = result.riskScore,
-            encryptedExtractedText = CryptoRedactionHelper.encryptAtRest(result.extractedText),
-            redactedPreview = result.redactedPreview,
-            detectedUrlsJoined = result.detectedUrls.joinToString("||"),
-            detectedPhoneNumbersJoined = result.detectedPhoneNumbers.joinToString("||"),
-            detectedUpiIdsJoined = result.detectedUpiIds.joinToString("||"),
-            qrSummariesJoined = result.qrSummaryLines.joinToString("||"),
-            indicatorsJoined = result.indicators.joinToString("||"),
-            explanation = result.explanation,
-            recommendedAction = result.recommendedAction,
-            reviewStatus = existingEntity?.reviewStatus ?: result.reviewStatus.name,
-            sizeBytes = result.sizeBytes,
-            scannedAtMillis = result.scannedAtMillis,
-            scanHistoryId = scanHistoryId,
-            apkSummary = result.apkSummary
+        val saved = result.copy(
+            id = assignedId,
+            reviewStatus = existing?.reviewStatus ?: result.reviewStatus
         )
-        val savedId = mediaFindingDao.upsert(entity)
-        result.copy(id = savedId)
+        _findings.update { list ->
+            (list.filterNot { it.id == assignedId } + saved)
+                .sortedByDescending { it.scannedAtMillis }
+        }
+        cloudSyncProvider()?.let { sync ->
+            if (sync.isSignedIn()) {
+                sync.saveMediaFinding(saved, scanHistoryId)
+            }
+        }
+        saved
     }
 
     suspend fun analyzeRawQrOrText(rawPayload: String): MediaAssessmentResult = withContext(Dispatchers.Default) {
         val trimmed = rawPayload.trim()
-        val settings = preferences.settingsFlow.first()
+        val settings = settingsStore.settingsFlow.first()
         val isQrScheme = trimmed.startsWith("upi://", ignoreCase = true) ||
             trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true)
         val qrFindings = if (isQrScheme) {
-            listOf(MediaQrEngine.analyzeRawQrPayload(trimmed, if (trimmed.startsWith("upi://", true)) "UPI_PAYMENT" else "URL", protectionEngine))
+            listOf(
+                MediaQrEngine.analyzeRawQrPayload(
+                    trimmed,
+                    if (trimmed.startsWith("upi://", true)) "UPI_PAYMENT" else "URL",
+                    protectionEngine
+                )
+            )
         } else emptyList()
         val ocr = MediaOcrEngine.analyzeExtractedText(trimmed)
         val eval = classifier.evaluateTextAndQr(ocr, qrFindings, settings.sensitivityMode)
         val hash = CryptoRedactionHelper.sha256Hex(trimmed.toByteArray(Charsets.UTF_8))
+        val existing = _findings.value.firstOrNull { it.sha256Hash == hash }
+        val assignedId = existing?.id ?: CloudIdGenerator.nextId()
 
-        val result = MediaAssessmentResult(
+        val saved = MediaAssessmentResult(
+            id = assignedId,
             sha256Hash = hash,
             contentUri = "",
             fileName = if (trimmed.startsWith("upi://", true)) "Manual UPI QR Payload" else "Manual Media/QR Payload",
@@ -337,53 +393,64 @@ class UniversalMediaSecurityEngine(
             indicators = eval.indicators,
             explanation = eval.explanation,
             recommendedAction = eval.recommendedAction,
+            sizeBytes = trimmed.toByteArray(Charsets.UTF_8).size.toLong(),
             scannedAtMillis = System.currentTimeMillis()
         )
-        val existing = mediaFindingDao.findByHash(hash)
-        val savedId = mediaFindingDao.upsert(
-            MediaFindingEntity(
-                id = existing?.id ?: 0L,
-                sha256Hash = hash,
-                contentUri = "",
-                fileName = result.fileName,
-                mimeType = result.mimeType,
-                sourceType = result.sourceType.name,
-                isScreenshot = false,
-                classification = result.classification.name,
-                category = result.category.name,
-                riskScore = result.riskScore,
-                encryptedExtractedText = CryptoRedactionHelper.encryptAtRest(result.extractedText),
-                redactedPreview = result.redactedPreview,
-                detectedUrlsJoined = result.detectedUrls.joinToString("||"),
-                detectedPhoneNumbersJoined = result.detectedPhoneNumbers.joinToString("||"),
-                detectedUpiIdsJoined = result.detectedUpiIds.joinToString("||"),
-                qrSummariesJoined = result.qrSummaryLines.joinToString("||"),
-                indicatorsJoined = result.indicators.joinToString("||"),
-                explanation = result.explanation,
-                recommendedAction = result.recommendedAction,
-                reviewStatus = MediaReviewStatus.PENDING_REVIEW.name,
-                sizeBytes = trimmed.toByteArray(Charsets.UTF_8).size.toLong(),
-                scannedAtMillis = result.scannedAtMillis
-            )
-        )
-        result.copy(id = savedId)
+        _findings.update { list ->
+            (list.filterNot { it.id == assignedId } + saved)
+                .sortedByDescending { it.scannedAtMillis }
+        }
+        cloudSyncProvider()?.let { sync ->
+            if (sync.isSignedIn()) {
+                sync.saveMediaFinding(saved, 0L)
+            }
+        }
+        saved
     }
 
     suspend fun updateReviewStatus(id: Long, status: MediaReviewStatus) {
-        mediaFindingDao.updateReviewStatus(id, status.name)
+        _findings.update { list ->
+            list.map { if (it.id == id) it.copy(reviewStatus = status) else it }
+        }
+        cloudSyncProvider()?.let { sync ->
+            if (sync.isSignedIn()) {
+                sync.updateMediaReviewStatus(id, status)
+            }
+        }
     }
 
     suspend fun deleteFinding(id: Long) {
-        mediaFindingDao.deleteById(id)
+        _findings.update { list -> list.filterNot { it.id == id } }
+        findingHistoryIdMap.remove(id)
+        cloudSyncProvider()?.let { sync ->
+            if (sync.isSignedIn()) {
+                sync.deleteMediaFinding(id)
+            }
+        }
     }
 
     suspend fun deleteFindingByUri(uri: String) {
-        mediaFindingDao.deleteByUri(uri)
+        val matchingIds = _findings.value.filter { it.contentUri == uri }.map { it.id }
+        _findings.update { list -> list.filterNot { it.contentUri == uri } }
+        matchingIds.forEach { id ->
+            findingHistoryIdMap.remove(id)
+            cloudSyncProvider()?.let { sync ->
+                if (sync.isSignedIn()) {
+                    sync.deleteMediaFinding(id)
+                }
+            }
+        }
     }
 
     suspend fun clearAllMediaHistory() {
-        mediaFindingDao.clearAll()
-        mediaScanQueueDao.clearAll()
+        _findings.value = emptyList()
+        _scanQueue.value = emptyList()
+        findingHistoryIdMap.clear()
+        cloudSyncProvider()?.let { sync ->
+            if (sync.isSignedIn()) {
+                sync.clearAllMediaFindings()
+            }
+        }
     }
 
     private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long> {
@@ -447,31 +514,4 @@ class UniversalMediaSecurityEngine(
         MediaRiskClassification.DANGEROUS -> ProtectionAction.WARNED
         MediaRiskClassification.UNKNOWN -> ProtectionAction.WARNED
     }
-
-    private fun MediaFindingEntity.toDomain() = MediaAssessmentResult(
-        id = id,
-        sha256Hash = sha256Hash,
-        contentUri = contentUri,
-        fileName = fileName,
-        mimeType = mimeType,
-        sourceType = enumValues<MediaSourceType>().firstOrNull { it.name == sourceType } ?: MediaSourceType.GALLERY,
-        isScreenshot = isScreenshot,
-        classification = enumValues<MediaRiskClassification>().firstOrNull { it.name == classification } ?: MediaRiskClassification.UNKNOWN,
-        category = enumValues<MediaDetectionCategory>().firstOrNull { it.name == category } ?: MediaDetectionCategory.UNVERIFIED,
-        riskScore = riskScore,
-        extractedText = CryptoRedactionHelper.decryptAtRest(encryptedExtractedText),
-        redactedPreview = redactedPreview,
-        detectedUrls = detectedUrlsJoined.split("||").filter { it.isNotBlank() },
-        detectedPhoneNumbers = detectedPhoneNumbersJoined.split("||").filter { it.isNotBlank() },
-        detectedUpiIds = detectedUpiIdsJoined.split("||").filter { it.isNotBlank() },
-        qrFindings = emptyList(),
-        qrSummaryLines = qrSummariesJoined.split("||").filter { it.isNotBlank() },
-        indicators = indicatorsJoined.split("||").filter { it.isNotBlank() },
-        explanation = explanation,
-        recommendedAction = recommendedAction,
-        reviewStatus = enumValues<MediaReviewStatus>().firstOrNull { it.name == reviewStatus } ?: MediaReviewStatus.PENDING_REVIEW,
-        sizeBytes = sizeBytes,
-        scannedAtMillis = scannedAtMillis,
-        apkSummary = apkSummary
-    )
 }

@@ -13,6 +13,7 @@ enum class ImageRiskLevel(val label: String, val severityRank: Int) {
 
 enum class ImageScanSourceMode(val label: String, val badge: String) {
     MANUAL_DEEP_SCAN("Manual Deep Scan (SAF / Photo Picker)", "Manual SAF"),
+    CAMERA_CAPTURE("Camera Capture Scan", "Camera Scan"),
     SHARE_INTENT("Shared File Intent", "Shared"),
     MEDIASTORE_POST_DOWNLOAD("Post-Download Scan (MediaStore)", "Post-Download"),
     IN_APP_BROWSER_PRE_DOWNLOAD("Pre-Download Scan (In-App Browser)", "Pre-Download")

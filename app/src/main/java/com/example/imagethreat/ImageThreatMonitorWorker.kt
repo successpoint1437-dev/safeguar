@@ -26,7 +26,7 @@ class ImageThreatMonitorWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? ShieldGuardApp ?: return Result.success()
-        val settings = app.preferences.settingsFlow.first()
+        val settings = app.settingsStore.settingsFlow.first()
         if (!settings.autoImageThreatScanEnabled) return Result.success()
         if (!hasAnyMediaReadPermission(applicationContext)) return Result.success()
 
